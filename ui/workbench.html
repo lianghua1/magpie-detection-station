@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="ds-token" content="__DS_TOKEN__">
+  <title>检测站 · Magpie 检测插件</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="stylesheet" href="workbench.css">
+  <script src="workbench.js" type="module"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icon.svg" alt="" width="36" height="36">
+      <div>
+        <h1>检测站 <span class="ver" id="versionBadge">v0.1.0</span></h1>
+        <p>Magpie 插件 · 对接本地检测站报告中心</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="pillStation" class="pill idle">检测站 …</span>
+      <span id="pillGateway" class="pill idle">Magpie 网关 …</span>
+      <button id="btnRefresh" class="btn ghost small" type="button">刷新</button>
+      <button id="btnSettings" class="btn ghost small" type="button">设置</button>
+    </div>
+  </header>
+
+  <div id="offlineNotice" class="notice warn" hidden></div>
+
+  <main class="layout">
+    <section class="card detect-card">
+      <div class="card-head">
+        <h2>发起检测</h2>
+        <div class="seg" id="sourceSeg" role="tablist" aria-label="检测通道">
+          <button type="button" data-source="magpie" class="on" aria-selected="true">Magpie 网关</button>
+          <button type="button" data-source="external" aria-selected="false">外部接口</button>
+        </div>
+      </div>
+
+      <div id="magpieFields" class="source-fields">
+        <div class="row2">
+          <label class="field">
+            <span>提供商</span>
+            <select id="providerFilter"><option value="">全部提供商</option></select>
+          </label>
+          <label class="field">
+            <span>Magpie 模型</span>
+            <select id="modelSelect"><option value="">先连接 Magpie 网关</option></select>
+          </label>
+        </div>
+        <p class="hint">经本机 Magpie 网关发起，使用 Magpie 已配置的账号与路由；不会读取或暴露你的 API Key，但会消耗对应账号额度，检测期间请保持 Magpie 运行。</p>
+      </div>
+
+      <label class="field">
+        <span>模型 ID <em id="modelSourceHint" class="muted"></em></span>
+        <input id="modelInput" type="text" placeholder="例如 a6api/grok-4.6 或 auto/deepseek-v4.1-flash-1214" autocomplete="off" spellcheck="false">
+      </label>
+
+      <div id="externalFields" class="source-fields" hidden>
+        <label class="field">
+          <span>Base URL</span>
+          <input id="baseUrlInput" type="url" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>API Key（仅本次使用，不保存）</span>
+          <input id="apiKeyInput" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+
+      <div class="row3">
+        <label class="field">
+          <span>声明型号</span>
+          <input id="claimedInput" type="text" placeholder="留空自动推导" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>协议</span>
+          <select id="protocolSelect">
+            <option value="auto">自动</option>
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>强度</span>
+          <select id="modeSelect">
+            <option value="quick">快速（省额度）</option>
+            <option value="standard">标准</option>
+            <option value="full">完整（耗额度）</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="projects-head">
+        <div><b>检测项目</b> <span id="selCount" class="muted"></span></div>
+        <div class="mini-actions">
+          <button id="btnDefaultProjects" class="linkbtn" type="button">按型号推荐</button>
+          <button id="btnAllProjects" class="linkbtn" type="button">全选</button>
+          <button id="btnClearProjects" class="linkbtn" type="button">清空</button>
+        </div>
+      </div>
+      <div id="projectList" class="projects"><div class="empty">连接检测站后加载项目…</div></div>
+      <div id="costHint" class="hint"></div>
+
+      <div class="actions">
+        <button id="btnStart" class="btn primary" type="button" disabled>开始检测</button>
+        <button id="btnCancel" class="btn danger" type="button" hidden>停止检测</button>
+        <span id="startHint" class="hint"></span>
+      </div>
+    </section>
+
+    <div class="right-col">
+      <section class="card run-card">
+        <div class="card-head">
+          <h2>检测进度</h2>
+          <span id="runBadge" class="muted"></span>
+        </div>
+        <div id="runBody" class="run-body">
+          <div class="empty">还没有发起检测。选择模型与项目后点击“开始检测”。</div>
+        </div>
+      </section>
+
+      <section class="card reports-card">
+        <div class="card-head wrap">
+          <h2>报告库</h2>
+          <div class="filters">
+            <select id="reportFlagFilter" aria-label="复核标记筛选">
+              <option value="active">有效报告（排除误报）</option>
+              <option value="all">全部报告</option>
+              <option value="reviewed">仅已复核</option>
+              <option value="ignore">仅误报</option>
+            </select>
+            <select id="reportProjectFilter" aria-label="项目筛选"><option value="">全部项目</option></select>
+            <input id="reportSearch" type="search" placeholder="搜索标题 / 型号 / 目标…" aria-label="搜索报告">
+          </div>
+        </div>
+        <div id="reportStats" class="stats-line"></div>
+        <div id="reportList" class="report-list"><div class="empty">连接检测站后加载报告…</div></div>
+      </section>
+    </div>
+  </main>
+
+  <div id="reportModal" class="modal" hidden>
+    <div class="modal-backdrop" data-close="report"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="rmTitle">报告</h3>
+        <button class="btn ghost small" type="button" data-close="report">关闭</button>
+      </div>
+      <div id="rmMeta" class="rm-meta"></div>
+      <div class="rm-flag-row">
+        <span class="muted">复核标记</span>
+        <button class="chip-btn" id="rmFlagIgnore" type="button">误报</button>
+        <button class="chip-btn" id="rmFlagReviewed" type="button">已复核</button>
+        <button class="chip-btn" id="rmFlagClear" type="button">清除</button>
+        <span id="rmFlagStatus" class="muted"></span>
+      </div>
+      <div class="rm-note-row">
+        <textarea id="rmNote" rows="2" placeholder="给这份报告写备注…"></textarea>
+        <button id="rmSaveNote" class="btn small" type="button">保存备注</button>
+      </div>
+      <pre id="rmRaw" class="rm-raw"></pre>
+    </div>
+  </div>
+
+  <div id="settingsModal" class="modal" hidden>
+    <div class="modal-backdrop" data-close="settings"></div>
+    <div class="modal-card narrow">
+      <div class="modal-head">
+        <h3>插件设置</h3>
+        <button class="btn ghost small" type="button" data-close="settings">关闭</button>
+      </div>
+      <p class="hint">这里保存的地址只写入本插件的数据目录（settings.json），不包含任何 API Key。</p>
+      <label class="field">
+        <span>检测站报告中心地址</span>
+        <input id="setStationUrl" type="url" placeholder="http://127.0.0.1:8795" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>Magpie 网关地址</span>
+        <input id="setGatewayUrl" type="url" placeholder="http://127.0.0.1:3425" spellcheck="false">
+      </label>
+      <div class="actions">
+        <button id="btnSaveSettings" class="btn primary" type="button">保存</button>
+        <span id="settingsHint" class="hint"></span>
+      </div>
+      <p class="hint">端口等启动参数可在 Magpie 中通过 <code>magpie plugin options magpie-detection-station '{...}'</code> 调整。</p>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

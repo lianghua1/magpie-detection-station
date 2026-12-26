@@ -1,0 +1,73 @@
+﻿// Pre-publish preflight: `bun run check`.
+// Verifies package metadata, files referenced by `magpie` metadata, the plugin
+// entry contract (id + server() returning 8 tool hooks) and that the package
+// tarball only carries runtime files. Makes no network calls and starts no server.
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const failures = [];
+const ok = (condition, message) => {
+  if (!condition) failures.push(message);
+};
+
+const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+ok(pkg.name === "magpie-detection-station", "package name must be magpie-detection-station");
+ok(/^\d+\.\d+\.\d+$/.test(pkg.version), "version must be semver x.y.z");
+ok(pkg.type === "module", "type must be module");
+ok(pkg.main === "./index.mjs", "main must be ./index.mjs");
+ok(pkg.exports === "./index.mjs", "exports must be ./index.mjs");
+ok(Array.isArray(pkg.files) && ["index.mjs", "lib", "page", "ui", "README.md", "LICENSE"].every((f) => pkg.files.includes(f)), "files must list index.mjs, lib, page, ui, README.md, LICENSE");
+ok(pkg.keywords?.includes("magpie-plugin"), "keywords must include magpie-plugin");
+ok(pkg.license === "MIT" && existsSync(join(ROOT, "LICENSE")), "LICENSE missing");
+ok(existsSync(join(ROOT, "README.md")), "README.md missing");
+ok(pkg.repository?.url?.includes("github.com/lianghua1/magpie-detection-station"), "repository.url must point at the GitHub repo");
+
+const meta = pkg.magpie || {};
+ok(typeof meta.name === "string" && meta.name.length > 0, "magpie.name missing");
+ok(Boolean(meta.summary?.zh && meta.summary?.en), "magpie.summary.zh/en missing");
+ok(/^data:image\/svg\+xml;base64,/.test(meta.icon || ""), "magpie.icon must be an inline SVG data URI");
+ok(meta.page?.file === "page/index.html" && existsSync(join(ROOT, meta.page.file)), "magpie.page.file missing on disk");
+ok(meta.page?.icon === "page/icon.svg" && existsSync(join(ROOT, meta.page.icon)), "magpie.page.icon missing on disk");
+ok(meta.page?.service?.port === 43882 && meta.page?.service?.option === "port", "magpie.page.service must be { port: 43882, option: 'port' }");
+ok(Array.isArray(meta.actions) && meta.actions.some((a) => a.id === "detect" && a.menu === "provider"), "magpie.actions must define the provider 'detect' action");
+ok(Array.isArray(meta.permissions) && meta.permissions.includes("providers:list"), "magpie.permissions must declare providers:list (read by page/app.js)");
+ok(meta.options?.port === 43882 && meta.options?.stationUrl === "http://127.0.0.1:8795" && meta.options?.gatewayUrl === "http://127.0.0.1:3425", "magpie.options defaults changed unexpectedly");
+
+for (const file of ["index.mjs", "lib/config.mjs", "lib/magpie.mjs", "lib/server.mjs", "lib/station.mjs", "lib/tools.mjs", "page/index.html", "page/app.js", "page/style.css", "page/icon.svg", "ui/workbench.html", "ui/workbench.js", "ui/workbench.css"]) {
+  ok(existsSync(join(ROOT, file)), `missing runtime file ${file}`);
+}
+
+const mod = await import("../index.mjs");
+const plugin = mod.default;
+ok(plugin?.id === "magpie-detection-station", "default export id mismatch");
+ok(typeof plugin?.server === "function", "default export server() missing");
+
+const { buildTools } = await import("../lib/tools.mjs");
+const tools = buildTools({});
+const names = Object.keys(tools).sort();
+const expected = ["detect_cancel", "detect_start", "detect_status", "flag", "projects", "report", "reports", "status"];
+ok(JSON.stringify(names) === JSON.stringify(expected), `tools mismatch: ${names.join(",")}`);
+for (const name of expected) {
+  ok(tools[name]?.description && tools[name]?.args && typeof tools[name]?.execute === "function", `tool ${name} is incomplete`);
+}
+ok(tools.detect_start.args.required?.includes("model"), "detect_start must require model");
+ok(tools.flag.args.required?.includes("id") && tools.flag.args.required?.includes("flag"), "flag must require id and flag");
+ok(tools.report.args.required?.includes("id"), "report must require id");
+
+// The plugin must not read Magpie's credential stores.
+const runtimeSources = ["index.mjs", "lib/config.mjs", "lib/magpie.mjs", "lib/server.mjs", "lib/station.mjs", "lib/tools.mjs"]
+  .map((f) => readFileSync(join(ROOT, f), "utf8"))
+  .join("\n");
+for (const forbidden of ["providers.json", "plugin-auth.json", "logins.json", "caller-keys.json"]) {
+  ok(!runtimeSources.includes(forbidden), `runtime source references forbidden Magpie file ${forbidden}`);
+}
+ok(!/console\.log\([^)]*apiKey/i.test(runtimeSources), "runtime source logs apiKey");
+
+if (failures.length) {
+  console.error(`check failed (${failures.length}):`);
+  for (const failure of failures) console.error(` - ${failure}`);
+  process.exit(1);
+}
+console.log(`check ok: ${pkg.name}@${pkg.version} · ${names.length} tools · metadata/files/entry verified`);

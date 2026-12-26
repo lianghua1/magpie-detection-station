@@ -1,0 +1,891 @@
+const $ = (id) => document.getElementById(id);
+const token = document.querySelector('meta[name="ds-token"]')?.content || "";
+const params = new URLSearchParams(location.search);
+
+const SUP_TEXT = { exact: "有样本", generic: "通用", family: "仅同族", none: "无样本" };
+const JOB_TEXT = { pending: "等待", running: "运行中", ok: "完成", failed: "失败", cancelled: "已取消" };
+const VERDICT_TEXT = { pass: "通过", warn: "注意", bad: "风险", unknown: "未判定" };
+
+const state = {
+  theme: params.get("theme") || (window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light"),
+  providerFromContext: params.get("provider") || "",
+  source: "magpie",
+  health: null,
+  catalog: null,
+  projects: [],
+  supportMap: {},
+  recommended: new Set(),
+  supportSeq: 0,
+  selectedProjects: new Set(),
+  projectTouched: false,
+  claimedAuto: "",
+  claimedTouched: false,
+  activeRunId: "",
+  running: false,
+  pollTimer: null,
+  polling: false,
+  pollFailures: 0,
+  reports: null,
+  reportFlag: "active",
+  reportProject: "",
+  reportQuery: "",
+  reportSeq: 0,
+  currentReport: null,
+  modelDebounce: null,
+  searchDebounce: null,
+};
+
+function esc(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function bareModel(value) {
+  const text = String(value ?? "").trim();
+  const slash = text.indexOf("/");
+  return slash >= 0 ? text.slice(slash + 1) : text;
+}
+
+function encodeReportId(rel) {
+  const bytes = new TextEncoder().encode(String(rel || ""));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function scoreOf(report) {
+  if (!report || typeof report !== "object") return null;
+  let value = null;
+  let max = 100;
+  if (typeof report.score === "number" && Number.isFinite(report.score)) {
+    value = report.score;
+    if (typeof report.scoreMax === "number" && Number.isFinite(report.scoreMax) && report.scoreMax > 0) max = report.scoreMax;
+  } else if (report.assessment && typeof report.assessment.score === "number" && Number.isFinite(report.assessment.score)) {
+    value = report.assessment.score;
+    if (typeof report.assessment.scoreMax === "number" && Number.isFinite(report.assessment.scoreMax) && report.assessment.scoreMax > 0) max = report.assessment.scoreMax;
+  }
+  if (value == null) return null;
+  return { percent: (value * 100) / max, raw: value, max };
+}
+
+function scoreText(report) {
+  const score = scoreOf(report);
+  if (!score) return "";
+  const rounded = Math.round(score.percent * 10) / 10;
+  return `${rounded} 分`;
+}
+
+function fmtMs(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n < 0) return "";
+  if (n < 1000) return `${Math.round(n)}ms`;
+  if (n < 60000) return `${(n / 1000).toFixed(1)}s`;
+  return `${Math.floor(n / 60000)}m${Math.round((n % 60000) / 1000)}s`;
+}
+
+function toast(message) {
+  const el = $("toast");
+  el.textContent = message;
+  el.classList.add("show");
+  clearTimeout(el._timer);
+  el._timer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+async function api(path, options = {}) {
+  const headers = { "x-ds-token": token };
+  const init = { method: options.method || "GET", headers, cache: "no-store" };
+  if (options.body !== undefined) {
+    headers["content-type"] = "application/json";
+    init.body = JSON.stringify(options.body);
+  }
+  const res = await fetch(path, init);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function setPill(el, text, kind) {
+  el.textContent = text;
+  el.className = `pill ${kind}`;
+}
+
+function renderHealth() {
+  const h = state.health;
+  if (!h) return;
+  $("versionBadge").textContent = `v${h.version || "0.1.0"}`;
+  const station = h.station || {};
+  const gateway = h.gateway || {};
+  setPill($("pillStation"), station.online ? "检测站在线" : "检测站离线", station.online ? "ok" : "bad");
+  $("pillStation").title = station.online ? station.url || "" : `${station.url || ""}${station.error ? " · " + station.error : ""}`;
+  setPill(
+    $("pillGateway"),
+    gateway.online ? `Magpie 网关在线${gateway.modelCount ? ` · ${gateway.modelCount} 个可见模型` : ""}` : "Magpie 网关离线",
+    gateway.online ? "ok" : "bad",
+  );
+  $("pillGateway").title = gateway.online ? gateway.url || "" : `${gateway.url || ""}${gateway.error ? " · " + gateway.error : ""}`;
+
+  const notices = [];
+  if (!station.online) {
+    notices.push(
+      `<b>检测站未启动或无法连接</b>：<code>${esc(station.url || "")}</code>${station.error ? `（${esc(station.error)}）` : ""}。请先打开“检测站报告中心”，再点右侧按钮重试；也可以在“设置”里修改地址。` +
+      `<button class="btn small" type="button" data-action="retry">重新检查</button>`,
+    );
+  } else if (!gateway.online) {
+    notices.push(
+      `<b>Magpie 网关未运行</b>：<code>${esc(gateway.url || "")}</code>${gateway.error ? `（${esc(gateway.error)}）` : ""}。可先用“外部接口”模式检测，或确认 Magpie 网关已开启。`,
+    );
+  }
+  const notice = $("offlineNotice");
+  if (notices.length) {
+    notice.innerHTML = notices.join("");
+    notice.hidden = false;
+  } else {
+    notice.hidden = true;
+    notice.innerHTML = "";
+  }
+  updateStartEnabled();
+}
+
+function updateStartEnabled() {
+  const online = Boolean(state.health?.station?.online);
+  const disabled = !online || state.running;
+  $("btnStart").disabled = disabled;
+  $("btnCancel").hidden = !state.running;
+  let hint = "";
+  if (!online) hint = "等待检测站启动";
+  else if (state.running) hint = "正在检测中，下面会实时刷新进度…";
+  else if (!$("modelInput").value.trim()) hint = "请选择或填写模型 ID";
+  $("startHint").textContent = hint;
+}
+
+// ---------------------------------------------------------------- catalog
+
+function renderCatalog() {
+  const catalog = state.catalog;
+  const providerSelect = $("providerFilter");
+  const modelSelect = $("modelSelect");
+  const prevProvider = providerSelect.value;
+  const prevModel = $("modelInput").value.trim();
+
+  if (!catalog || !Array.isArray(catalog.providers) || !catalog.providers.length) {
+    setPill($("pillGateway"), state.health?.gateway?.online ? "Magpie 网关在线 · 暂无模型" : "Magpie 网关离线", state.health?.gateway?.online ? "idle" : "bad");
+    providerSelect.innerHTML = '<option value="">全部提供商</option>';
+    modelSelect.innerHTML = '<option value="">暂无可用模型</option>';
+    return;
+  }
+
+  providerSelect.innerHTML =
+    '<option value="">全部提供商</option>' +
+    catalog.providers.map((p) => `<option value="${esc(p.id)}">${esc(p.name || p.id)}（${esc(p.id)}）</option>`).join("");
+
+  let selectedProvider = prevProvider || "";
+  if (!selectedProvider && state.providerFromContext) {
+    if (catalog.providers.some((p) => p.id === state.providerFromContext)) selectedProvider = state.providerFromContext;
+    state.providerFromContext = "";
+  }
+  if (selectedProvider && !catalog.providers.some((p) => p.id === selectedProvider)) selectedProvider = "";
+  providerSelect.value = selectedProvider;
+
+  const providers = selectedProvider
+    ? catalog.providers.filter((p) => p.id === selectedProvider)
+    : catalog.providers;
+  const options = ['<option value="">选择 Magpie 模型…</option>'];
+  for (const provider of providers) {
+    const models = Array.isArray(provider.models) ? provider.models : [];
+    if (!models.length) continue;
+    options.push(`<optgroup label="${esc(provider.name || provider.id)}（${esc(provider.id)}）">`);
+    for (const model of models) {
+      const bits = [model.name && model.name !== model.id ? `${model.name} · ${model.id}` : model.id];
+      if (String(model.label || "").includes("routing group")) bits.push("路由组");
+      if (model.reasoning) bits.push("推理");
+      options.push(`<option value="${esc(model.id)}">${esc(bits.join(" · "))}</option>`);
+    }
+    options.push("</optgroup>");
+  }
+  modelSelect.innerHTML = options.join("");
+  if (prevModel && [...modelSelect.options].some((option) => option.value === prevModel)) {
+    modelSelect.value = prevModel;
+  }
+  $("modelSourceHint").textContent = "（provider/model，经 Magpie 网关）";
+  $("modelInput").placeholder = "例如 a6api/grok-4.6 或 auto/deepseek-v4.1-flash-1214";
+}
+
+async function loadCatalog() {
+  try {
+    state.catalog = await api("/api/catalog");
+  } catch (err) {
+    state.catalog = null;
+    toast(`读取 Magpie 模型目录失败：${err.message}`);
+  }
+  renderCatalog();
+}
+
+// ---------------------------------------------------------------- projects / support
+
+function renderProjects() {
+  const box = $("projectList");
+  if (!state.projects.length) {
+    box.innerHTML = `<div class="empty">${state.health?.station?.online ? "检测站没有返回可用的检测项目。" : "检测站离线，无法读取项目列表。"}</div>`;
+    updateProjectSummary();
+    return;
+  }
+  box.innerHTML = state.projects.map((project) => {
+    const checked = state.selectedProjects.has(project.id);
+    const support = state.supportMap[project.id];
+    const badge = support
+      ? `<span class="tag sup-${esc(support.level || "none")}" title="${esc(support.reason || "")}">${esc(SUP_TEXT[support.level] || support.level || "?")}</span>`
+      : `<span class="tag" title="填写模型后读取参考库支持情况">…</span>`;
+    const costClass = project.cost === "高" ? "cost-high" : project.cost === "中" ? "cost-mid" : "";
+    return (
+      `<label class="proj ${checked ? "on" : ""}" data-id="${esc(project.id)}">` +
+        `<input type="checkbox" ${checked ? "checked" : ""}>` +
+        `<span class="pinfo">` +
+          `<span class="pname">${esc(project.id)}` +
+            `<span class="tag">${esc(project.group || "")}</span>` +
+            `<span class="tag ${costClass}">成本 ${esc(project.cost || "?")}</span>` +
+            badge +
+          `</span>` +
+          `<span class="pabout">${esc(project.about || "")}</span>` +
+        `</span>` +
+      `</label>`
+    );
+  }).join("");
+  updateProjectSummary();
+}
+
+function updateProjectSummary() {
+  const selected = state.projects.filter((project) => state.selectedProjects.has(project.id));
+  $("selCount").textContent = `已选 ${selected.length} / ${state.projects.length}`;
+  const high = selected.filter((project) => project.cost === "高").map((project) => project.id);
+  const medium = selected.filter((project) => project.cost === "中").length;
+  const bits = [];
+  if (selected.length) {
+    bits.push(`成本提示：${high.length ? `高成本 ${high.length} 项` : "无高成本项目"}`);
+    if (medium) bits.push(`中成本 ${medium} 项`);
+    bits.push("同一轮最多同时运行 6 个项目");
+  } else if (state.projects.length) {
+    bits.push("至少选择一个检测项目");
+  }
+  if (state.projects.length && !Object.keys(state.supportMap).length) bits.push("填写模型后自动读取参考库支持情况并推荐项目");
+  $("costHint").textContent = bits.join(" · ");
+}
+
+async function loadProjects() {
+  try {
+    const res = await api("/api/projects");
+    state.projects = Array.isArray(res.projects) ? res.projects : [];
+  } catch (err) {
+    state.projects = [];
+    toast(`加载检测项目失败：${err.message}`);
+  }
+  state.selectedProjects = new Set([...state.selectedProjects].filter((id) => state.projects.some((p) => p.id === id)));
+  renderProjects();
+}
+
+async function loadSupportForCurrentModel() {
+  if (!state.health?.station?.online) return;
+  const model = $("modelInput").value.trim();
+  const claimed = $("claimedInput").value.trim();
+  const query = claimed || bareModel(model);
+  const seq = ++state.supportSeq;
+  if (!query) {
+    state.supportMap = {};
+    state.recommended = new Set();
+    if (!state.projectTouched) state.selectedProjects = new Set();
+    renderProjects();
+    return;
+  }
+  try {
+    const res = await api(`/api/support?model=${encodeURIComponent(query)}`);
+    if (seq !== state.supportSeq) return;
+    const list = Array.isArray(res.projects) ? res.projects : [];
+    state.supportMap = Object.fromEntries(list.map((item) => [item.id, item]));
+    state.recommended = new Set(list.filter((item) => item.default).map((item) => item.id).filter((id) => state.projects.some((p) => p.id === id)));
+    if (!state.projectTouched) {
+      state.selectedProjects = new Set(state.recommended);
+    }
+  } catch (err) {
+    if (seq !== state.supportSeq) return;
+    state.supportMap = {};
+    state.recommended = new Set();
+    console.warn("support failed", err);
+  }
+  if (seq === state.supportSeq) renderProjects();
+}
+
+function applyRecommendedProjects() {
+  if (!state.recommended.size) {
+    toast("该型号暂无推荐项目，请手动勾选检测项目");
+    return;
+  }
+  state.selectedProjects = new Set(state.recommended);
+  state.projectTouched = false;
+  renderProjects();
+}
+
+function onProjectToggle(id, checked) {
+  if (checked) state.selectedProjects.add(id);
+  else state.selectedProjects.delete(id);
+  state.projectTouched = true;
+  const label = $("projectList").querySelector(`.proj[data-id="${CSS.escape(id)}"]`);
+  if (label) label.classList.toggle("on", checked);
+  updateProjectSummary();
+}
+
+// ---------------------------------------------------------------- model input / source
+
+function syncModelSelect() {
+  const value = $("modelInput").value.trim();
+  const select = $("modelSelect");
+  const match = [...select.options].some((option) => option.value === value);
+  select.value = match ? value : "";
+}
+
+function updateClaimedAuto() {
+  if (state.claimedTouched) return;
+  const model = $("modelInput").value.trim();
+  const auto = state.source === "magpie" ? bareModel(model) : model;
+  state.claimedAuto = auto;
+  $("claimedInput").value = auto;
+}
+
+function onModelChanged({ immediate = false } = {}) {
+  updateClaimedAuto();
+  syncModelSelect();
+  updateStartEnabled();
+  clearTimeout(state.modelDebounce);
+  const run = () => loadSupportForCurrentModel();
+  if (immediate) run();
+  else state.modelDebounce = setTimeout(run, 350);
+}
+
+function setSource(source) {
+  state.source = source === "external" ? "external" : "magpie";
+  document.querySelectorAll("#sourceSeg button").forEach((btn) => {
+    const on = btn.dataset.source === state.source;
+    btn.classList.toggle("on", on);
+    btn.setAttribute("aria-selected", String(on));
+  });
+  $("magpieFields").hidden = state.source !== "magpie";
+  $("externalFields").hidden = state.source !== "external";
+  $("modelSourceHint").textContent = state.source === "magpie" ? "（provider/model，经 Magpie 网关）" : "（接口上的模型 ID）";
+  $("modelInput").placeholder = state.source === "magpie"
+    ? "例如 a6api/grok-4.6 或 auto/deepseek-v4.1-flash-1214"
+    : "例如 gpt-4o-mini 或 claude-sonnet-4-5";
+  updateClaimedAuto();
+  syncModelSelect();
+}
+
+// ---------------------------------------------------------------- run / progress
+
+function renderRun(run) {
+  const body = $("runBody");
+  if (!run || !run.id) {
+    body.innerHTML = '<div class="empty">还没有发起检测。选择模型与项目后点击“开始检测”。</div>';
+    $("runBadge").textContent = "";
+    $("btnCancel").hidden = true;
+    return;
+  }
+  const jobs = Array.isArray(run.jobs) ? run.jobs : [];
+  const count = { pending: 0, running: 0, ok: 0, failed: 0, cancelled: 0 };
+  for (const job of jobs) if (job.status in count) count[job.status] += 1;
+  const finished = count.ok + count.failed + count.cancelled;
+  const total = jobs.length || 1;
+  const percent = run.status === "done" || run.status === "cancelled" ? 100 : Math.round((finished / total) * 100);
+  const statusKind = run.status === "running" ? "运行中" : run.status === "done" ? "已完成" : run.status === "cancelled" ? "已取消" : String(run.status || "未知");
+  const target = run.target || {};
+  $("runBadge").textContent = run.status === "running" ? `${finished}/${total} 已完成` : statusKind;
+
+  const summaryBits = [
+    `成功 ${count.ok}`,
+    `失败 ${count.failed}`,
+    count.running ? `运行中 ${count.running}` : "",
+    count.pending ? `等待 ${count.pending}` : "",
+    count.cancelled ? `已取消 ${count.cancelled}` : "",
+  ].filter(Boolean);
+
+  const jobHtml = jobs.map((job) => {
+    const status = job.status || "pending";
+    const time = fmtMs(job.durationMs ?? (status === "running" ? job.elapsedMs : null));
+    const reportButton = job.reportFile
+      ? `<button class="linkbtn" type="button" data-report-id="${esc(encodeReportId(job.reportFile))}">查看报告</button>`
+      : "";
+    return (
+      `<div class="job ${esc(status)}">` +
+        `<span class="dot"></span>` +
+        `<div><div class="jname">${esc(job.project || "?")}</div>` +
+        `<div class="jsummary">${esc(job.summary || JOB_TEXT[status] || status)}${job.reportFile ? ` · ${esc(job.reportFile)}` : ""}</div></div>` +
+        `<div class="jtime">${time ? `<span>${esc(time)}</span>` : ""}${reportButton}</div>` +
+      `</div>`
+    );
+  }).join("");
+
+  body.innerHTML =
+    `<div class="run-head"><div>` +
+      `<div class="run-title">${esc(target.model || "未知模型")} <span class="tag ${run.status === "running" ? "sup-generic" : run.status === "done" ? "v-pass" : "v-warn"}">${esc(statusKind)}</span></div>` +
+      `<div class="run-meta">${esc(target.baseUrl || "")} · 协议 ${esc(target.protocol || "auto")} · 强度 ${esc(target.mode || "standard")}${target.claimedModel && target.claimedModel !== target.model ? ` · 声明 ${esc(target.claimedModel)}` : ""}${run.startedAt ? ` · 开始 ${esc(run.startedAt)}` : ""} · 会话 ${esc(run.id)}</div>` +
+    `</div></div>` +
+    `<div class="progress"><div style="width:${percent}%"></div></div>` +
+    `<div class="run-summary">${summaryBits.map((bit) => `<span>${esc(bit)}</span>`).join("")}<span>共 ${jobs.length} 项</span></div>` +
+    `<div class="job-list">${jobHtml || '<div class="empty">正在创建检测任务…</div>'}</div>`;
+  $("btnCancel").hidden = !state.running;
+  $("btnCancel").disabled = false;
+}
+
+function stopPolling() {
+  if (state.pollTimer) {
+    clearTimeout(state.pollTimer);
+    state.pollTimer = null;
+  }
+}
+
+function startPolling() {
+  stopPolling();
+  state.pollFailures = 0;
+  const tick = async () => {
+    if (!state.activeRunId) return;
+    try {
+      const res = await api(`/api/detect/status?id=${encodeURIComponent(state.activeRunId)}`);
+      state.pollFailures = 0;
+      const run = res.state;
+      if (run?.id) renderRun(run);
+      if (!run || run.status !== "running") {
+        state.polling = false;
+        state.running = false;
+        updateStartEnabled();
+        $("btnCancel").hidden = true;
+        if (run?.status === "done") toast("检测完成，报告库已刷新");
+        else if (run?.status === "cancelled") toast("检测已停止");
+        loadReports();
+        return;
+      }
+      state.polling = true;
+      state.pollTimer = setTimeout(tick, 1500);
+    } catch (err) {
+      state.pollFailures += 1;
+      if (state.pollFailures >= 5) {
+        state.polling = false;
+        state.running = false;
+        updateStartEnabled();
+        toast(`查询检测状态失败：${err.message}`);
+        return;
+      }
+      state.pollTimer = setTimeout(tick, 2000);
+    }
+  };
+  state.polling = true;
+  state.pollTimer = setTimeout(tick, 600);
+}
+
+async function restoreStatus() {
+  try {
+    const res = await api("/api/detect/status");
+    const run = res.state;
+    if (!run?.id) return;
+    if (run.status === "running") {
+      state.activeRunId = run.id;
+      state.running = true;
+      renderRun(run);
+      updateStartEnabled();
+      startPolling();
+    } else {
+      renderRun(run);
+    }
+  } catch {
+    // ignore restore errors
+  }
+}
+
+async function startDetect() {
+  if (state.running) return;
+  const model = $("modelInput").value.trim();
+  if (!model) {
+    toast("请选择或填写模型 ID");
+    return;
+  }
+  const projects = state.projects.filter((p) => state.selectedProjects.has(p.id)).map((p) => p.id);
+  if (!projects.length) {
+    toast("至少选择一个检测项目");
+    return;
+  }
+  const body = {
+    source: state.source,
+    model,
+    claimedModel: $("claimedInput").value.trim() || undefined,
+    protocol: $("protocolSelect").value,
+    mode: $("modeSelect").value,
+    projects,
+  };
+  if (state.source === "external") {
+    const baseUrl = $("baseUrlInput").value.trim();
+    const apiKey = $("apiKeyInput").value.trim();
+    if (!baseUrl) {
+      toast("请填写外部接口 Base URL");
+      return;
+    }
+    if (!apiKey) {
+      toast("请填写外部接口 API Key");
+      return;
+    }
+    body.baseUrl = baseUrl;
+    body.apiKey = apiKey;
+  }
+  const high = state.projects.filter((p) => state.selectedProjects.has(p.id) && p.cost === "高").map((p) => p.id);
+  if (high.length || projects.length >= 10 || body.mode !== "quick") {
+    const bits = [];
+    if (high.length) bits.push(`包含高成本项目：${high.join("、")}。`);
+    if (body.mode !== "quick") bits.push(`当前强度为${body.mode === "full" ? "完整" : "标准"}。`);
+    if (!window.confirm(`${bits.join("")}本轮会向目标发送真实请求并消耗额度，确定开始吗？`)) return;
+  }
+  $("btnStart").disabled = true;
+  try {
+    const res = await api("/api/detect/start", { method: "POST", body });
+    state.activeRunId = res.state?.id || "";
+    state.running = true;
+    renderRun(res.state);
+    updateStartEnabled();
+    startPolling();
+    toast(`已发起检测：${state.activeRunId}`);
+  } catch (err) {
+    toast(`发起检测失败：${err.message}`);
+    updateStartEnabled();
+  }
+}
+
+async function cancelRun() {
+  if (!state.activeRunId) return;
+  const btn = $("btnCancel");
+  btn.disabled = true;
+  try {
+    await api("/api/detect/cancel", { method: "POST", body: { id: state.activeRunId } });
+    toast("已请求停止，等待当前项目退出…");
+  } catch (err) {
+    toast(`停止失败：${err.message}`);
+    btn.disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------- reports
+
+function verdictTag(verdict) {
+  const key = String(verdict || "unknown");
+  return `<span class="tag v-${esc(key)}">${esc(VERDICT_TEXT[key] || key)}</span>`;
+}
+
+function renderReports() {
+  const data = state.reports;
+  if (!data) return;
+  const counts = data.counts || {};
+  const verdicts = data.verdicts || {};
+  $("reportStats").innerHTML =
+    `<span>报告库共 ${esc(counts.total ?? 0)} 份</span>` +
+    `<span>有效 ${esc(counts.active ?? 0)}</span>` +
+    `<span>已复核 ${esc(counts.reviewed ?? 0)}</span>` +
+    `<span>误报 ${esc(counts.ignore ?? 0)}</span>` +
+    `<span>评分覆盖 ${esc(counts.scored ?? 0)}</span>` +
+    `<span>本次：通过 ${esc(verdicts.pass ?? 0)} · 注意 ${esc(verdicts.warn ?? 0)} · 风险 ${esc(verdicts.bad ?? 0)} · 未判定 ${esc(verdicts.unknown ?? 0)}</span>`;
+
+  const projectSelect = $("reportProjectFilter");
+  const projects = Array.isArray(data.projects) ? data.projects : [];
+  const currentProject = state.reportProject;
+  projectSelect.innerHTML =
+    '<option value="">全部项目</option>' +
+    projects.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("");
+  if (currentProject && !projects.includes(currentProject)) {
+    projectSelect.insertAdjacentHTML("beforeend", `<option value="${esc(currentProject)}">${esc(currentProject)}</option>`);
+  }
+  projectSelect.value = currentProject;
+
+  const list = Array.isArray(data.reports) ? data.reports : [];
+  if (!list.length) {
+    $("reportList").innerHTML = '<div class="empty">当前筛选条件下没有报告。</div>';
+    return;
+  }
+  $("reportList").innerHTML = list.map((report) => {
+    const flag = report.flag || "";
+    const score = scoreText(report);
+    const flagTag = flag === "ignore"
+      ? '<span class="tag flag-ignore">误报</span>'
+      : flag === "reviewed"
+        ? '<span class="tag flag-reviewed">已复核</span>'
+        : "";
+    return (
+      `<div class="report-item ${flag === "ignore" ? "is-ignore" : ""}" data-id="${esc(report.id)}" tabindex="0" role="button">` +
+        `<div class="rtitle">${esc(report.title || report.filename || "未命名报告")}</div>` +
+        `<div class="rtags">${verdictTag(report.verdict)}${score ? `<span class="tag">${esc(score)}</span>` : ""}<span class="tag">${esc(report.project || "")}</span>${flagTag}${report.sample ? '<span class="tag">示例</span>' : ""}</div>` +
+        `<div class="rmeta">${esc([report.model, report.endpoint].filter(Boolean).join(" · "))}${report.mtime ? ` · ${esc(report.mtime)}` : ""}</div>` +
+        `${report.summary ? `<div class="rsum">${esc(report.summary)}</div>` : ""}` +
+      `</div>`
+    );
+  }).join("");
+}
+
+async function loadReports() {
+  if (!state.health?.station?.online) return;
+  const seq = ++state.reportSeq;
+  const query = new URLSearchParams({ flag: state.reportFlag, limit: "30" });
+  if (state.reportProject) query.set("project", state.reportProject);
+  if (state.reportQuery) query.set("query", state.reportQuery);
+  if (!state.reports) {
+    $("reportList").innerHTML = '<div class="empty">正在读取报告库…（报告库较大时首次读取可能需要十几秒）</div>';
+  }
+  try {
+    const data = await api(`/api/reports?${query.toString()}`);
+    if (seq !== state.reportSeq) return;
+    state.reports = data;
+    renderReports();
+  } catch (err) {
+    if (seq !== state.reportSeq) return;
+    $("reportList").innerHTML = `<div class="empty">读取报告失败：${esc(err.message)}</div>`;
+  }
+}
+
+function closeModals() {
+  $("reportModal").hidden = true;
+  $("settingsModal").hidden = true;
+}
+
+function renderReportModal(detail) {
+  $("rmTitle").textContent = detail.title || detail.filename || detail.id || "报告";
+  const score = scoreText(detail);
+  const flag = detail.flag || "";
+  const metaBits = [
+    `<span class="tag">${esc(detail.project || "未知项目")}</span>`,
+    verdictTag(detail.verdict),
+    score ? `<span class="tag">${esc(score)}</span>` : "",
+    detail.model ? `<span class="tag">型号 ${esc(detail.model)}</span>` : "",
+    detail.endpoint ? `<span class="tag">目标 ${esc(detail.endpoint)}</span>` : "",
+    detail.mtime ? `<span class="tag">${esc(detail.mtime)}</span>` : "",
+    detail.runId ? `<span class="tag">批次 ${esc(detail.runId)}</span>` : "",
+    detail.sample ? '<span class="tag">示例</span>' : "",
+  ].filter(Boolean);
+  $("rmMeta").innerHTML = metaBits.join("");
+  $("rmFlagStatus").textContent = `当前：${flag === "ignore" ? "误报" : flag === "reviewed" ? "已复核" : "无标记"}`;
+  $("rmFlagIgnore").className = `chip-btn ${flag === "ignore" ? "on-ignore" : ""}`;
+  $("rmFlagReviewed").className = `chip-btn ${flag === "reviewed" ? "on-reviewed" : ""}`;
+  $("rmFlagClear").className = "chip-btn";
+  $("rmNote").value = detail.note || "";
+  const raw = String(detail.raw ?? "");
+  const cap = 30000;
+  $("rmRaw").textContent = raw.length > cap
+    ? `${raw.slice(0, cap)}\n\n…（已截断，仅显示前 ${cap} 个字符；完整内容请打开检测站报告中心查看）`
+    : (raw || "（没有正文）");
+}
+
+async function openReport(id) {
+  if (!id) return;
+  $("reportModal").hidden = false;
+  $("rmTitle").textContent = "加载中…";
+  $("rmMeta").innerHTML = "";
+  $("rmNote").value = "";
+  $("rmFlagStatus").textContent = "";
+  $("rmRaw").textContent = "正在读取报告…";
+  state.currentReport = null;
+  try {
+    const detail = await api(`/api/report?id=${encodeURIComponent(id)}`);
+    state.currentReport = detail;
+    renderReportModal(detail);
+  } catch (err) {
+    $("rmTitle").textContent = "读取报告失败";
+    $("rmRaw").textContent = err.message;
+  }
+}
+
+async function saveMeta(flag, note) {
+  const detail = state.currentReport;
+  if (!detail) return;
+  const body = { id: detail.id, flag };
+  if (note !== undefined) body.note = note;
+  try {
+    const res = await api("/api/meta", { method: "POST", body });
+    detail.flag = res.meta?.flag || "";
+    detail.note = res.meta?.note || "";
+    renderReportModal(detail);
+    toast("已保存");
+    loadReports();
+  } catch (err) {
+    toast(`保存失败：${err.message}`);
+  }
+}
+
+// ---------------------------------------------------------------- settings / refresh
+
+function openSettings() {
+  const config = state.health?.config || {};
+  $("setStationUrl").value = config.stationUrl || "";
+  $("setGatewayUrl").value = config.gatewayUrl || "";
+  $("settingsHint").textContent = "";
+  $("settingsModal").hidden = false;
+}
+
+async function saveSettings() {
+  const stationUrl = $("setStationUrl").value.trim();
+  const gatewayUrl = $("setGatewayUrl").value.trim();
+  if (!/^https?:\/\//i.test(stationUrl) || !/^https?:\/\//i.test(gatewayUrl)) {
+    $("settingsHint").textContent = "两个地址都必须是合法的 http/https 地址。";
+    return;
+  }
+  $("btnSaveSettings").disabled = true;
+  $("settingsHint").textContent = "正在保存…";
+  try {
+    await api("/api/settings", { method: "PUT", body: { stationUrl, gatewayUrl } });
+    $("settingsModal").hidden = true;
+    toast("设置已保存");
+    await refreshAll();
+  } catch (err) {
+    $("settingsHint").textContent = `保存失败：${err.message}`;
+  } finally {
+    $("btnSaveSettings").disabled = false;
+  }
+}
+
+async function refreshAll() {
+  const btn = $("btnRefresh");
+  btn.disabled = true;
+  try {
+    const health = await api("/api/health");
+    state.health = health;
+    renderHealth();
+
+    const tasks = [];
+    if (health.station?.online) {
+      tasks.push(loadProjects(), loadReports(), restoreStatus());
+    } else {
+      state.projects = [];
+      state.supportMap = {};
+      state.recommended = new Set();
+      state.selectedProjects = new Set();
+      renderProjects();
+      $("reportList").innerHTML = '<div class="empty">检测站离线，无法读取报告库。</div>';
+      $("reportStats").textContent = "";
+    }
+    if (health.gateway?.online) {
+      tasks.push(loadCatalog());
+    } else {
+      state.catalog = null;
+      renderCatalog();
+    }
+    await Promise.allSettled(tasks);
+    if (health.station?.online) {
+      await loadSupportForCurrentModel();
+    }
+  } catch (err) {
+    toast(`刷新失败：${err.message}`);
+  } finally {
+    btn.disabled = false;
+    updateStartEnabled();
+  }
+}
+
+// ---------------------------------------------------------------- events
+
+function bindEvents() {
+  document.querySelectorAll("#sourceSeg button").forEach((btn) => {
+    btn.addEventListener("click", () => setSource(btn.dataset.source));
+  });
+
+  $("providerFilter").addEventListener("change", () => renderCatalog());
+  $("modelSelect").addEventListener("change", () => {
+    const value = $("modelSelect").value;
+    if (!value) return;
+    $("modelInput").value = value;
+    onModelChanged({ immediate: true });
+  });
+  $("modelInput").addEventListener("input", () => onModelChanged({ immediate: false }));
+  $("modelInput").addEventListener("change", () => onModelChanged({ immediate: true }));
+  $("claimedInput").addEventListener("input", () => {
+    state.claimedTouched = $("claimedInput").value.trim() !== "";
+    onModelChanged({ immediate: false });
+  });
+
+  $("projectList").addEventListener("change", (event) => {
+    const input = event.target.closest('input[type="checkbox"]');
+    if (!input) return;
+    const label = input.closest(".proj");
+    if (label) onProjectToggle(label.dataset.id, input.checked);
+  });
+  $("btnDefaultProjects").addEventListener("click", applyRecommendedProjects);
+  $("btnAllProjects").addEventListener("click", () => {
+    state.selectedProjects = new Set(state.projects.map((p) => p.id));
+    state.projectTouched = true;
+    renderProjects();
+  });
+  $("btnClearProjects").addEventListener("click", () => {
+    state.selectedProjects = new Set();
+    state.projectTouched = true;
+    renderProjects();
+  });
+
+  $("btnStart").addEventListener("click", startDetect);
+  $("btnCancel").addEventListener("click", cancelRun);
+  $("btnRefresh").addEventListener("click", refreshAll);
+  $("btnSettings").addEventListener("click", openSettings);
+  $("btnSaveSettings").addEventListener("click", saveSettings);
+
+  $("offlineNotice").addEventListener("click", (event) => {
+    if (event.target.closest('[data-action="retry"]')) refreshAll();
+  });
+
+  $("runBody").addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-report-id]");
+    if (btn) openReport(btn.dataset.reportId);
+  });
+
+  $("reportFlagFilter").addEventListener("change", () => {
+    state.reportFlag = $("reportFlagFilter").value;
+    loadReports();
+  });
+  $("reportProjectFilter").addEventListener("change", () => {
+    state.reportProject = $("reportProjectFilter").value;
+    loadReports();
+  });
+  $("reportSearch").addEventListener("input", () => {
+    clearTimeout(state.searchDebounce);
+    state.searchDebounce = setTimeout(() => {
+      state.reportQuery = $("reportSearch").value.trim();
+      loadReports();
+    }, 350);
+  });
+  $("reportList").addEventListener("click", (event) => {
+    const item = event.target.closest(".report-item");
+    if (item) openReport(item.dataset.id);
+  });
+  $("reportList").addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const item = event.target.closest(".report-item");
+    if (item) {
+      event.preventDefault();
+      openReport(item.dataset.id);
+    }
+  });
+
+  $("rmFlagIgnore").addEventListener("click", () => saveMeta("ignore", $("rmNote").value));
+  $("rmFlagReviewed").addEventListener("click", () => saveMeta("reviewed", $("rmNote").value));
+  $("rmFlagClear").addEventListener("click", () => saveMeta("", $("rmNote").value));
+  $("rmSaveNote").addEventListener("click", () => saveMeta(state.currentReport?.flag || "", $("rmNote").value));
+
+  document.querySelectorAll("[data-close]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const which = el.dataset.close;
+      if (which === "report") $("reportModal").hidden = true;
+      if (which === "settings") $("settingsModal").hidden = true;
+    });
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeModals();
+  });
+}
+
+function init() {
+  document.documentElement.dataset.theme = state.theme === "dark" ? "dark" : "light";
+  $("reportFlagFilter").value = state.reportFlag;
+  bindEvents();
+  setSource("magpie");
+  refreshAll();
+}
+
+init();

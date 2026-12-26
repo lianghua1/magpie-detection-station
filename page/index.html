@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>检测站 · Magpie 插件</title>
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="_magpie/bridge.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="page-head">
+      <img class="brand" src="icon.svg" width="30" height="30" alt="">
+      <div>
+        <h1 data-t="title">检测站</h1>
+        <p data-t="subtitle">在 Magpie 里用本地检测站报告中心检测模型真伪</p>
+      </div>
+      <div class="header-actions">
+        <button id="open-workbench" type="button" data-t="openWorkbench">打开检测工作台</button>
+      </div>
+    </header>
+
+    <section class="panel">
+      <div class="section-heading">
+        <h2 data-t="connHeading">连接信息</h2>
+        <span id="provider-summary"></span>
+      </div>
+      <dl class="connection-summary">
+        <div>
+          <dt data-t="serviceAddr">本地工作台地址</dt>
+          <dd><code id="service-url">http://127.0.0.1:43882</code></dd>
+        </div>
+        <div>
+          <dt data-t="stationAddr">检测站报告中心</dt>
+          <dd><code id="station-url">http://127.0.0.1:8795</code></dd>
+        </div>
+        <div>
+          <dt data-t="gatewayAddr">Magpie 网关</dt>
+          <dd><code id="gateway-url">http://127.0.0.1:3425</code></dd>
+        </div>
+      </dl>
+    </section>
+
+    <section class="panel">
+      <div class="section-heading">
+        <h2 data-t="settingsHeading">工作台端口与地址</h2>
+      </div>
+      <form id="settings-form" class="card-form" novalidate>
+        <div class="fields-row">
+          <label for="port-input">
+            <span data-t="portLabel">工作台端口（1024–65535，默认 43882）</span>
+            <input id="port-input" type="number" min="1024" max="65535" placeholder="43882">
+          </label>
+          <label for="station-input">
+            <span data-t="stationLabel">检测站报告中心地址</span>
+            <input id="station-input" type="url" placeholder="http://127.0.0.1:8795" spellcheck="false">
+          </label>
+          <label for="gateway-input">
+            <span data-t="gatewayLabel">Magpie 网关地址</span>
+            <input id="gateway-input" type="url" placeholder="http://127.0.0.1:3425" spellcheck="false">
+          </label>
+        </div>
+        <div class="form-foot">
+          <button id="save-options" class="secondary" type="button" data-t="saveOptions">保存设置</button>
+          <button id="random-port" class="secondary" type="button" data-t="randomPort">端口被占？随机换一个</button>
+          <span id="status" class="status" role="status" aria-live="polite" hidden></span>
+        </div>
+        <p class="form-hint" data-t="optionsHint">这些是插件启动选项；在工作台“设置”里保存的地址会覆盖这里的地址。需要先启动检测站报告中心。</p>
+      </form>
+    </section>
+
+    <section class="panel">
+      <div class="plugin-links">
+        <span class="meta-chip">v0.1.0 · MIT</span>
+        <a class="pill-link" href="https://github.com/lianghua1/magpie-detection-station" target="_blank" rel="noopener noreferrer"><span data-t="sourceCode">源码</span> ↗</a>
+        <a class="pill-link" href="https://github.com/lianghua1/ai-relay-detection-station" target="_blank" rel="noopener noreferrer" data-t="stationLink">检测站项目 ↗</a>
+      </div>
+    </section>
+
+    <section class="data-notice">
+      <h2 data-t="noticeHeading">说明</h2>
+      <p data-t="noticeText">本插件把本地检测站报告中心接进 Magpie：在页面里选择 Magpie 提供商/模型（或外部接口），勾选检测项目后发起检测，并查看进度与报告；同时通过 MCP 工具让 Agent 也能发起检测。检测会发送真实请求并消耗模型额度；本插件不读取也不保存 Magpie 的 Key。</p>
+    </section>
+  </main>
+</body>
+</html>
