@@ -37,7 +37,7 @@ ok(typeof meta.name === "string" && meta.name.length > 0, "magpie.name missing")
 ok(Boolean(meta.summary?.zh && meta.summary?.en), "magpie.summary.zh/en missing");
 ok(Buffer.byteLength(meta.summary.zh, "utf8") <= 180, `magpie.summary.zh is ${Buffer.byteLength(meta.summary.zh, "utf8")} bytes; keep it concise (<= 180 bytes)`);
 ok(Buffer.byteLength(meta.summary.en, "utf8") <= 180, `magpie.summary.en is ${Buffer.byteLength(meta.summary.en, "utf8")} bytes; keep it concise (<= 180 bytes)`);
-ok(Buffer.byteLength(meta.name || "", "utf8") <= 80, "magpie.name is over 80 bytes; Magpie ignores it");
+ok(Buffer.byteLength(meta.name || "", "utf8") <= 30, "magpie.name must stay short (<= 30 bytes) so Magpie's installed list does not wrap");
 ok(/^data:image\/svg\+xml;base64,/.test(meta.icon || ""), "magpie.icon must be an inline SVG data URI");
 ok(meta.page?.file === "page/index.html" && existsSync(join(ROOT, meta.page.file)), "magpie.page.file missing on disk");
 ok(meta.page?.icon === "page/icon.svg" && existsSync(join(ROOT, meta.page.icon)), "magpie.page.icon missing on disk");

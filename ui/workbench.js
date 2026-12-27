@@ -124,7 +124,7 @@ function setPill(el, text, kind) {
 function renderHealth() {
   const h = state.health;
   if (!h) return;
-  $("versionBadge").textContent = `v${h.version || "0.1.4"}`;
+  $("versionBadge").textContent = `v${h.version || "0.1.5"}`;
   const station = h.station || {};
   const gateway = h.gateway || {};
   setPill($("pillStation"), station.online ? "检测站在线" : "检测站离线", station.online ? "ok" : "bad");
