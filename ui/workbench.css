@@ -129,6 +129,40 @@ img { display: block; }
 .notice b { color: var(--warn); }
 .notice code { background: color-mix(in srgb, var(--warn) 12%, transparent); padding: 0 5px; border-radius: 4px; }
 
+.setup-card {
+  margin: 0 24px 14px;
+  background: var(--card);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.setup-card[hidden] { display: none; }
+.setup-main { display: flex; gap: 14px; padding: 16px 18px 14px; align-items: flex-start; flex-wrap: wrap; }
+.setup-icon { flex: none; width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; color: var(--accent); background: var(--accent-2); }
+.setup-copy { flex: 1 1 320px; min-width: 0; }
+.setup-copy h2 { margin: 1px 0 4px; font-size: 15.5px; font-weight: 700; }
+.setup-copy p { margin: 0; color: var(--fg-2); font-size: 12.5px; line-height: 1.6; }
+.setup-progress { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.setup-progress[hidden] { display: none; }
+.setup-progress .progress { height: 8px; }
+.setup-progress .progress > div { transition: width 0.4s ease; }
+.setup-progress span { font-size: 12px; }
+.setup-copy .run-error { margin-top: 8px; }
+.setup-copy .run-error[hidden] { display: none; }
+.setup-meta { margin-top: 8px; font-size: 11.5px; color: var(--muted); line-height: 1.6; }
+.setup-meta code { background: var(--fill-2); padding: 0 5px; border-radius: 4px; }
+.setup-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; padding-top: 2px; }
+.setup-actions .btn[hidden] { display: none; }
+.setup-help { border-top: 1px solid var(--line); padding: 9px 18px; font-size: 12px; color: var(--muted); }
+.setup-help summary { cursor: pointer; font-weight: 600; color: var(--fg-2); }
+.setup-help-body { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.setup-help-body p { margin: 0; line-height: 1.65; }
+.setup-help-body code { background: var(--fill-2); padding: 0 5px; border-radius: 4px; }
+.setup-help-body a { color: var(--accent); text-decoration: none; }
+.setup-help-body a:hover { text-decoration: underline; }
+@media (max-width: 760px) { .setup-card { margin-left: 14px; margin-right: 14px; } }
+
 .layout {
   display: grid;
   grid-template-columns: minmax(330px, 420px) minmax(0, 1fr);

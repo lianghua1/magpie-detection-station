@@ -41,6 +41,7 @@ const state = {
   currentReport: null,
   modelDebounce: null,
   searchDebounce: null,
+  enginePollTimer: null,
 };
 
 function esc(value) {
@@ -121,12 +122,125 @@ function setPill(el, text, kind) {
   el.className = `pill ${kind}`;
 }
 
+function fmtBytes(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v) || v <= 0) return "";
+  if (v < 1024 * 1024) return `${Math.max(1, Math.round(v / 1024))} KB`;
+  return `${(v / 1024 / 1024).toFixed(v >= 100 * 1024 * 1024 ? 0 : 1)} MB`;
+}
+
+function renderSetup(station, engine) {
+  const card = $("setupCard");
+  const eng = engine || {};
+  if (station.online || !eng.managed) {
+    card.hidden = true;
+    return;
+  }
+  card.hidden = false;
+  const phase = eng.phase || "idle";
+  const busy = Boolean(eng.busy) && ["downloading", "verifying", "extracting", "starting"].includes(phase);
+  const total = Number(eng.total) || Number(eng.asset?.size) || 0;
+  const sizeText = fmtBytes(total) || "约 263 MB";
+  let showInstall = false;
+  let installPrimary = true;
+  let installLabel = "一键安装并启动";
+  let showStart = false;
+  let showCancel = false;
+  let showError = false;
+  let progressVisible = false;
+  let barWidth = 0;
+  let titleText = "";
+  let bodyText = "";
+  let metaHtml = "";
+
+  if (busy) {
+    progressVisible = true;
+    const pct = Math.max(0, Math.min(100, Number(eng.progress) || 0));
+    if (phase === "downloading") {
+      titleText = "正在下载本地检测引擎…";
+      bodyText = `首次使用只需下载一次（${sizeText}），完成后会自动解压并启动检测站，不需要你安装 Python、Node 或检测工具。`;
+      barWidth = pct;
+      const got = fmtBytes(eng.downloaded) || "0 MB";
+      $("setupProgressText").textContent = `已下载 ${got} / ${fmtBytes(total) || sizeText} · ${pct.toFixed(pct < 10 ? 1 : 0)}%`;
+      showCancel = true;
+    } else if (phase === "verifying") {
+      titleText = "正在校验安装包…";
+      bodyText = "校验下载文件的 SHA-256，确保安装包完整、未被篡改。";
+      barWidth = 100;
+      $("setupProgressText").textContent = "校验 SHA-256…";
+    } else if (phase === "extracting") {
+      titleText = "正在解压检测引擎…";
+      bodyText = "解压约 700 MB 的引擎文件，第一次需要约 20–60 秒，请不要关闭页面。";
+      barWidth = 100;
+      $("setupProgressText").textContent = "解压中…";
+    } else {
+      titleText = "正在启动本地检测站…";
+      bodyText = "检测站正在本机启动，通常几秒内完成；启动后页面会自动加载项目列表和报告库。";
+      barWidth = 100;
+      $("setupProgressText").textContent = "等待检测站就绪…";
+    }
+    metaHtml = `安装包 ${esc(sizeText)} · 下载后校验 SHA-256 · 安装到插件数据目录 <code>engine/</code>`;
+  } else if (phase === "error" || eng.error) {
+    showError = true;
+    if (eng.installed) {
+      titleText = "检测引擎已安装，但启动失败";
+      bodyText = "本地检测引擎已经下载并解压，但没有成功启动。可以点「启动检测引擎」重试；如果仍然失败，可以重新安装，或查看日志 logs/station.log。";
+      showStart = true;
+      showInstall = true;
+      installPrimary = false;
+      installLabel = "重新安装";
+    } else {
+      titleText = "检测引擎安装失败";
+      bodyText = `刚才的下载或安装没有完成。请检查网络后重试（安装包 ${sizeText}），也可以展开下方说明手动安装。`;
+      showInstall = true;
+      installPrimary = true;
+      installLabel = "重试安装";
+    }
+    metaHtml = `安装包 ${esc(sizeText)} · 从 GitHub Releases 下载并校验 SHA-256`;
+  } else if (eng.installed) {
+    titleText = "本地检测引擎已安装，尚未启动";
+    bodyText = "点「启动检测引擎」在本机启动检测站（通常 3–5 秒）；如果你已经启动了自己的检测站报告中心，直接点「重新检查」即可。";
+    showStart = true;
+  } else if (!eng.supported) {
+    titleText = "当前系统暂不支持一键安装检测引擎";
+    bodyText = `插件自带的一键检测引擎目前只提供 Windows x64（当前系统：${eng.platform || "未知"}）。请手动安装并启动「检测站报告中心」，然后点「重新检查」；或在「设置」里填写已运行服务的地址。`;
+    metaHtml = `检测站报告中心源码：<a href="https://github.com/lianghua1/ai-relay-detection-station" target="_blank" rel="noopener noreferrer">ai-relay-detection-station</a>`;
+  } else {
+    titleText = "首次使用：先安装本地检测引擎";
+    bodyText = `检测站需要本地检测引擎来执行 17 类检测项目。插件可以自动下载并安装（Windows x64，${sizeText}，只需一次），不用自己装 Python、Node 或检测工具；安装完成后会自动启动。`;
+    showInstall = true;
+    installPrimary = true;
+    installLabel = "一键安装并启动";
+    metaHtml = `安装包 ${esc(sizeText)} · 下载后校验 SHA-256 · 安装到插件数据目录 <code>engine/</code>`;
+  }
+
+  $("setupTitle").textContent = titleText;
+  $("setupText").textContent = bodyText;
+  $("setupProgress").hidden = !progressVisible;
+  if (progressVisible) $("setupBar").style.width = `${barWidth}%`;
+  const btnInstall = $("btnInstallEngine");
+  btnInstall.hidden = !showInstall;
+  btnInstall.textContent = installLabel;
+  btnInstall.classList.toggle("primary", showInstall && installPrimary);
+  btnInstall.classList.toggle("ghost", showInstall && !installPrimary);
+  const btnStart = $("btnStartEngine");
+  btnStart.hidden = !showStart;
+  btnStart.classList.toggle("primary", showStart);
+  $("btnCancelInstall").hidden = !showCancel;
+  $("btnRetryStation").hidden = busy;
+  $("btnSetupSettings").hidden = busy;
+  $("setupError").hidden = !showError;
+  $("setupError").textContent = showError ? eng.error || "未知错误" : "";
+  $("setupMeta").innerHTML = metaHtml;
+}
+
 function renderHealth() {
   const h = state.health;
   if (!h) return;
-  $("versionBadge").textContent = `v${h.version || "0.1.5"}`;
+  $("versionBadge").textContent = `v${h.version || "0.2.0"}`;
   const station = h.station || {};
   const gateway = h.gateway || {};
+  const engine = h.engine || {};
   setPill($("pillStation"), station.online ? "检测站在线" : "检测站离线", station.online ? "ok" : "bad");
   $("pillStation").title = station.online ? station.url || "" : `${station.url || ""}${station.error ? " · " + station.error : ""}`;
   setPill(
@@ -138,10 +252,12 @@ function renderHealth() {
 
   const notices = [];
   if (!station.online) {
-    notices.push(
-      `<b>检测站未启动或无法连接</b>：<code>${esc(station.url || "")}</code>${station.error ? `（${esc(station.error)}）` : ""}。请先打开“检测站报告中心”，再点右侧按钮重试；也可以在“设置”里修改地址。` +
-      `<button class="btn small" type="button" data-action="retry">重新检查</button>`,
-    );
+    if (!engine.managed) {
+      notices.push(
+        `<b>检测站未启动或无法连接</b>：<code>${esc(station.url || "")}</code>${station.error ? `（${esc(station.error)}）` : ""}。请确认“检测站报告中心”已在该地址运行，或在“设置”里修改地址。` +
+        `<button class="btn small" type="button" data-action="retry">重新检查</button>`,
+      );
+    }
   } else if (!gateway.online) {
     notices.push(
       `<b>Magpie 网关未运行</b>：<code>${esc(gateway.url || "")}</code>${gateway.error ? `（${esc(gateway.error)}）` : ""}。可先用“外部接口”模式检测，或确认 Magpie 网关已开启。`,
@@ -155,6 +271,7 @@ function renderHealth() {
     notice.hidden = true;
     notice.innerHTML = "";
   }
+  renderSetup(station, engine);
   updateStartEnabled();
 }
 
@@ -822,6 +939,70 @@ async function saveSettings() {
   }
 }
 
+function stopEnginePoll() {
+  if (state.enginePollTimer) {
+    clearTimeout(state.enginePollTimer);
+    state.enginePollTimer = null;
+  }
+}
+
+function scheduleEnginePoll(delay = 900) {
+  if (state.enginePollTimer) return;
+  state.enginePollTimer = setTimeout(async () => {
+    state.enginePollTimer = null;
+    try {
+      const health = await api("/api/health");
+      const wasOnline = Boolean(state.health?.station?.online);
+      state.health = health;
+      renderHealth();
+      if (health.station?.online) {
+        if (!wasOnline) await refreshAll();
+        return;
+      }
+      if (health.engine?.busy) scheduleEnginePoll(900);
+    } catch {
+      scheduleEnginePoll(1500);
+    }
+  }, delay);
+}
+
+async function installEngineNow() {
+  try {
+    const reinstall = Boolean(state.health?.engine?.installed);
+    const res = await api("/api/engine/install", { method: "POST", body: { reinstall } });
+    if (res.engine) {
+      state.health = { ...(state.health || {}), engine: res.engine };
+      renderHealth();
+    }
+    scheduleEnginePoll(400);
+  } catch (err) {
+    toast(`安装失败：${err.message}`);
+  }
+}
+
+async function startEngineNow() {
+  try {
+    const res = await api("/api/engine/start", { method: "POST" });
+    if (res.engine) {
+      state.health = { ...(state.health || {}), engine: res.engine };
+      renderHealth();
+    }
+    scheduleEnginePoll(400);
+  } catch (err) {
+    toast(`启动失败：${err.message}`);
+    await refreshAll();
+  }
+}
+
+async function cancelEngineInstall() {
+  try {
+    await api("/api/engine/cancel", { method: "POST" });
+    scheduleEnginePoll(300);
+  } catch (err) {
+    toast(`取消失败：${err.message}`);
+  }
+}
+
 async function refreshAll() {
   const btn = $("btnRefresh");
   btn.disabled = true;
@@ -839,7 +1020,7 @@ async function refreshAll() {
       state.recommended = new Set();
       state.selectedProjects = new Set();
       renderProjects();
-      $("reportList").innerHTML = '<div class="empty">检测站离线，无法读取报告库。</div>';
+      $("reportList").innerHTML = '<div class="empty">检测站未就绪，安装或启动检测引擎后会自动加载报告库。</div>';
       $("reportStats").textContent = "";
       $("reportMore").hidden = true;
     }
@@ -859,6 +1040,9 @@ async function refreshAll() {
     btn.disabled = false;
     updateStartEnabled();
   }
+  const cur = state.health;
+  if (cur?.station?.online) stopEnginePoll();
+  else if (cur?.engine?.managed && cur.engine?.busy) scheduleEnginePoll(600);
 }
 
 // ---------------------------------------------------------------- events
@@ -909,6 +1093,11 @@ function bindEvents() {
   $("offlineNotice").addEventListener("click", (event) => {
     if (event.target.closest('[data-action="retry"]')) refreshAll();
   });
+  $("btnInstallEngine").addEventListener("click", installEngineNow);
+  $("btnStartEngine").addEventListener("click", startEngineNow);
+  $("btnCancelInstall").addEventListener("click", cancelEngineInstall);
+  $("btnRetryStation").addEventListener("click", refreshAll);
+  $("btnSetupSettings").addEventListener("click", openSettings);
 
   $("runBody").addEventListener("click", (event) => {
     const btn = event.target.closest("[data-report-id]");
