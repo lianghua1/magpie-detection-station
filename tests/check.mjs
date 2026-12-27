@@ -20,7 +20,7 @@ ok(pkg.main === "./index.mjs", "main must be ./index.mjs");
 ok(pkg.exports === "./index.mjs", "exports must be ./index.mjs");
 ok(Array.isArray(pkg.files) && ["index.mjs", "lib", "page", "ui", "README.md", "LICENSE"].every((f) => pkg.files.includes(f)), "files must list index.mjs, lib, page, ui, README.md, LICENSE");
 ok(pkg.keywords?.includes("magpie-plugin") && pkg.keywords?.includes("magpie"), "keywords must include magpie and magpie-plugin (used by Magpie's plugin search)");
-ok(typeof pkg.description === "string" && pkg.description.length >= 40, "description should explain what the plugin does (used by Magpie's plugin search)");
+ok(typeof pkg.description === "string" && pkg.description.length >= 40 && pkg.description.length <= 220, "description should be a short one-line explanation (used by Magpie's plugin search)");
 ok(pkg.license === "MIT" && existsSync(join(ROOT, "LICENSE")), "LICENSE missing");
 ok(existsSync(join(ROOT, "README.md")), "README.md missing");
 ok(pkg.repository?.url?.includes("github.com/lianghua1/magpie-detection-station"), "repository.url must point at the GitHub repo");
@@ -28,15 +28,16 @@ ok(pkg.repository?.url?.includes("github.com/lianghua1/magpie-detection-station"
 const meta = pkg.magpie || {};
 ok(typeof meta.name === "string" && meta.name.length > 0, "magpie.name missing");
 ok(Boolean(meta.summary?.zh && meta.summary?.en), "magpie.summary.zh/en missing");
-ok(Buffer.byteLength(meta.summary.zh, "utf8") <= 300, `magpie.summary.zh is ${Buffer.byteLength(meta.summary.zh, "utf8")} bytes; Magpie ignores summaries over 300 bytes`);
-ok(Buffer.byteLength(meta.summary.en, "utf8") <= 300, `magpie.summary.en is ${Buffer.byteLength(meta.summary.en, "utf8")} bytes; Magpie ignores summaries over 300 bytes`);
+ok(Buffer.byteLength(meta.summary.zh, "utf8") <= 180, `magpie.summary.zh is ${Buffer.byteLength(meta.summary.zh, "utf8")} bytes; keep it concise (<= 180 bytes)`);
+ok(Buffer.byteLength(meta.summary.en, "utf8") <= 180, `magpie.summary.en is ${Buffer.byteLength(meta.summary.en, "utf8")} bytes; keep it concise (<= 180 bytes)`);
 ok(Buffer.byteLength(meta.name || "", "utf8") <= 80, "magpie.name is over 80 bytes; Magpie ignores it");
 ok(/^data:image\/svg\+xml;base64,/.test(meta.icon || ""), "magpie.icon must be an inline SVG data URI");
 ok(meta.page?.file === "page/index.html" && existsSync(join(ROOT, meta.page.file)), "magpie.page.file missing on disk");
 ok(meta.page?.icon === "page/icon.svg" && existsSync(join(ROOT, meta.page.icon)), "magpie.page.icon missing on disk");
 ok(meta.page?.service?.port === 43882 && meta.page?.service?.option === "port", "magpie.page.service must be { port: 43882, option: 'port' }");
-ok(Array.isArray(meta.actions) && meta.actions.some((a) => a.id === "detect" && a.menu === "provider"), "magpie.actions must define the provider 'detect' action");
-ok(Array.isArray(meta.permissions) && meta.permissions.includes("providers:list"), "magpie.permissions must declare providers:list (read by page/app.js)");
+ok(Array.isArray(meta.actions) === false, "magpie.actions must stay omitted so the plugin list entry stays concise");
+ok(Array.isArray(meta.permissions) === false, "magpie.permissions must stay omitted (page does not read Magpie data)");
+ok(!readFileSync(join(ROOT, "page/app.js"), "utf8").includes("providers:list"), "page/app.js must not read Magpie providers:list");
 ok(meta.options?.port === 43882 && meta.options?.stationUrl === "http://127.0.0.1:8795" && meta.options?.gatewayUrl === "http://127.0.0.1:3425", "magpie.options defaults changed unexpectedly");
 
 for (const file of ["index.mjs", "lib/config.mjs", "lib/magpie.mjs", "lib/server.mjs", "lib/station.mjs", "lib/tools.mjs", "page/index.html", "page/app.js", "page/style.css", "page/icon.svg", "ui/workbench.html", "ui/workbench.js", "ui/workbench.css"]) {

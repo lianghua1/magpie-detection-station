@@ -32,7 +32,6 @@
       saving: "正在保存…",
       saved: "已保存设置。",
       saveFailed: "保存失败（选项每秒最多保存一次），请稍后重试。",
-      providersReady: "已读取 Magpie 供应商：",
       checkingService: "正在检查本地工作台…",
       waitingService: "正在等待本地工作台启动…",
       portInUseOther: "当前端口被其他程序占用，请换一个端口保存后重载插件。",
@@ -63,7 +62,6 @@
       saving: "Saving…",
       saved: "Settings saved.",
       saveFailed: "Save failed (options are throttled to once per second).",
-      providersReady: "Magpie providers: ",
       checkingService: "Checking local workbench…",
       waitingService: "Waiting for the local workbench…",
       portInUseOther: "This port is used by another program. Pick another port, save and reload the plugin.",
@@ -75,7 +73,6 @@
   let lang = "zh";
   let dark = false;
   let savedOptions = {};
-  let providerCount = 0;
   let requestedProvider = { id: "", name: "" };
   let navRunId = 0;
 
@@ -260,7 +257,6 @@
     $("station-input").value = station;
     $("gateway-input").value = gateway;
     if (!($("port-input") === document.activeElement)) $("port-input").value = String(savedOptions.port ?? DEFAULT_PORT);
-    $("provider-summary").textContent = providerCount > 0 ? `${dict.providersReady}${providerCount}` : "";
   }
 
   function setStatus(key, isError = false) {
@@ -332,14 +328,6 @@
       });
       savedOptions = (await magpie.options.get()) || {};
       applyTexts();
-      try {
-        const providers = await magpie.read("providers:list");
-        const list = Array.isArray(providers) ? providers : Array.isArray(providers?.providers) ? providers.providers : [];
-        providerCount = list.length;
-        applyTexts();
-      } catch {
-        // providers:list is optional; workbench still works
-      }
       if (stayOnShell) return;
       await navigateToWorkbench();
     } catch {
