@@ -124,7 +124,7 @@ function setPill(el, text, kind) {
 function renderHealth() {
   const h = state.health;
   if (!h) return;
-  $("versionBadge").textContent = `v${h.version || "0.1.3"}`;
+  $("versionBadge").textContent = `v${h.version || "0.1.4"}`;
   const station = h.station || {};
   const gateway = h.gateway || {};
   setPill($("pillStation"), station.online ? "检测站在线" : "检测站离线", station.online ? "ok" : "bad");
@@ -219,7 +219,7 @@ function renderCatalog() {
     modelSelect.value = prevModel;
   }
   $("modelSourceHint").textContent = "（provider/model，经 Magpie 网关）";
-  $("modelInput").placeholder = "例如 a6api/grok-4.6 或 auto/deepseek-v4.1-flash-1214";
+  $("modelInput").placeholder = "从上方选择模型，或手动填写 provider/model";
 }
 
 async function loadCatalog() {
@@ -398,7 +398,7 @@ function setSource(source) {
   $("externalFields").hidden = state.source !== "external";
   $("modelSourceHint").textContent = state.source === "magpie" ? "（provider/model，经 Magpie 网关）" : "（接口上的模型 ID）";
   $("modelInput").placeholder = state.source === "magpie"
-    ? "例如 a6api/grok-4.6 或 auto/deepseek-v4.1-flash-1214"
+    ? "从上方选择模型，或手动填写 provider/model"
     : "例如 gpt-4o-mini 或 claude-sonnet-4-5";
   // The same model string means different claimed models per source (bare name
   // for Magpie, the whole id for an external endpoint), so refresh support.
@@ -639,6 +639,7 @@ function renderReportMore(data) {
 function renderReports() {
   const data = state.reports;
   if (!data) return;
+  const view = globalThis.DSReportView;
   const counts = data.counts || {};
   const verdicts = data.verdicts || {};
   $("reportStats").innerHTML =
@@ -647,7 +648,7 @@ function renderReports() {
     `<span>已复核 ${esc(counts.reviewed ?? 0)}</span>` +
     `<span>误报 ${esc(counts.ignore ?? 0)}</span>` +
     `<span>评分覆盖 ${esc(counts.scored ?? 0)}</span>` +
-    `<span>本次：通过 ${esc(verdicts.pass ?? 0)} · 注意 ${esc(verdicts.warn ?? 0)} · 风险 ${esc(verdicts.bad ?? 0)} · 未判定 ${esc(verdicts.unknown ?? 0)}</span>`;
+    `<span>本次：未见异常 ${esc(verdicts.pass ?? 0)} · 存疑 ${esc(verdicts.warn ?? 0)} · 有问题 ${esc(verdicts.bad ?? 0)} · 未判定 ${esc(verdicts.unknown ?? 0)}</span>`;
 
   const projectSelect = $("reportProjectFilter");
   const projects = Array.isArray(data.projects) ? data.projects : [];
@@ -669,6 +670,10 @@ function renderReports() {
   $("reportList").innerHTML = list.map((report) => {
     const flag = report.flag || "";
     const score = scoreText(report);
+    const level = (view && view.levelOf(report)) || "unknown";
+    const label = (view && view.labelOf(report)) || VERDICT_TEXT[report.verdict] || "未判定";
+    const headline = (view && view.headlineOf(report)) || report.summary || "";
+    const findings = Number(report.assessment?.findings || 0);
     const flagTag = flag === "ignore"
       ? '<span class="tag flag-ignore">误报</span>'
       : flag === "reviewed"
@@ -676,10 +681,10 @@ function renderReports() {
         : "";
     return (
       `<div class="report-item ${flag === "ignore" ? "is-ignore" : ""}" data-id="${esc(report.id)}" tabindex="0" role="button">` +
+        `<div class="rtags"><span class="tag v-${esc(level)}">${esc(label)}</span>${findings ? `<span class="tag v-issue">${findings} 个问题</span>` : ""}${score ? `<span class="tag">${esc(score)}</span>` : ""}<span class="tag">${esc(report.project || "")}</span>${flagTag}${report.sample ? '<span class="tag">示例</span>' : ""}</div>` +
         `<div class="rtitle">${esc(report.title || report.filename || "未命名报告")}</div>` +
-        `<div class="rtags">${verdictTag(report.verdict)}${score ? `<span class="tag">${esc(score)}</span>` : ""}<span class="tag">${esc(report.project || "")}</span>${flagTag}${report.sample ? '<span class="tag">示例</span>' : ""}</div>` +
         `<div class="rmeta">${esc([report.model, report.endpoint].filter(Boolean).join(" · "))}${report.mtime ? ` · ${esc(report.mtime)}` : ""}</div>` +
-        `${report.summary ? `<div class="rsum">${esc(report.summary)}</div>` : ""}` +
+        `${headline ? `<div class="rsum">${esc(headline)}</div>` : ""}` +
       `</div>`
     );
   }).join("");
@@ -717,9 +722,12 @@ function renderReportModal(detail) {
   $("rmTitle").textContent = detail.title || detail.filename || detail.id || "报告";
   const score = scoreText(detail);
   const flag = detail.flag || "";
+  const view = globalThis.DSReportView;
+  const level = (view && view.levelOf(detail)) || "unknown";
+  const verdictLabel = (view && view.labelOf(detail)) || VERDICT_TEXT[detail.verdict] || "未判定";
   const metaBits = [
     `<span class="tag">${esc(detail.project || "未知项目")}</span>`,
-    verdictTag(detail.verdict),
+    `<span class="tag v-${esc(level)}">${esc(verdictLabel)}</span>`,
     score ? `<span class="tag">${esc(score)}</span>` : "",
     detail.model ? `<span class="tag">型号 ${esc(detail.model)}</span>` : "",
     detail.endpoint ? `<span class="tag">目标 ${esc(detail.endpoint)}</span>` : "",
@@ -733,11 +741,18 @@ function renderReportModal(detail) {
   $("rmFlagReviewed").className = `chip-btn ${flag === "reviewed" ? "on-reviewed" : ""}`;
   $("rmFlagClear").className = "chip-btn";
   $("rmNote").value = detail.note || "";
+  $("rmBody").innerHTML = view
+    ? view.renderReportBody(detail)
+    : `<pre class="rm-plain">${esc(String(detail.raw ?? ""))}</pre>`;
+  $("rmBody").scrollTop = 0;
   const raw = String(detail.raw ?? "");
   const cap = 30000;
+  const rawBox = $("rmRawBox");
+  rawBox.hidden = !raw;
+  rawBox.open = false;
   $("rmRaw").textContent = raw.length > cap
     ? `${raw.slice(0, cap)}\n\n…（已截断，仅显示前 ${cap} 个字符；完整内容请打开检测站报告中心查看）`
-    : (raw || "（没有正文）");
+    : raw;
 }
 
 async function openReport(id) {
@@ -748,7 +763,8 @@ async function openReport(id) {
   $("rmMeta").innerHTML = "";
   $("rmNote").value = "";
   $("rmFlagStatus").textContent = "";
-  $("rmRaw").textContent = "正在读取报告…";
+  $("rmBody").innerHTML = '<div class="rep-note">正在读取报告…</div>';
+  $("rmRawBox").hidden = true;
   state.currentReport = null;
   try {
     const detail = await api(`/api/report?id=${encodeURIComponent(id)}`);
@@ -758,7 +774,8 @@ async function openReport(id) {
   } catch (err) {
     if (seq !== state.reportOpenSeq || $("reportModal").hidden) return;
     $("rmTitle").textContent = "读取报告失败";
-    $("rmRaw").textContent = err.message;
+    $("rmBody").innerHTML = `<div class="rep-note">${esc(err.message)}</div>`;
+    $("rmRawBox").hidden = true;
   }
 }
 
@@ -955,6 +972,11 @@ function bindEvents() {
   $("rmFlagReviewed").addEventListener("click", () => saveMeta("reviewed", $("rmNote").value));
   $("rmFlagClear").addEventListener("click", () => saveMeta("", $("rmNote").value));
   $("rmSaveNote").addEventListener("click", () => saveMeta(state.currentReport?.flag || "", $("rmNote").value));
+  $("rmBody").addEventListener("click", (event) => {
+    if (event.target.closest("a")) return;
+    const row = event.target.closest(".chk.has-ev");
+    if (row) row.classList.toggle("open");
+  });
 
   document.querySelectorAll("[data-close]").forEach((el) => {
     el.addEventListener("click", () => {

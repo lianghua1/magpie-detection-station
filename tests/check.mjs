@@ -47,7 +47,7 @@ ok(Array.isArray(meta.permissions) === false, "magpie.permissions must stay omit
 ok(!readFileSync(join(ROOT, "page/app.js"), "utf8").includes("providers:list"), "page/app.js must not read Magpie providers:list");
 ok(meta.options?.port === 43882 && meta.options?.stationUrl === "http://127.0.0.1:8795" && meta.options?.gatewayUrl === "http://127.0.0.1:3425", "magpie.options defaults changed unexpectedly");
 
-for (const file of ["index.mjs", "lib/config.mjs", "lib/magpie.mjs", "lib/server.mjs", "lib/station.mjs", "lib/tools.mjs", "page/index.html", "page/app.js", "page/style.css", "page/icon.svg", "ui/workbench.html", "ui/workbench.js", "ui/workbench.css"]) {
+for (const file of ["index.mjs", "lib/config.mjs", "lib/magpie.mjs", "lib/server.mjs", "lib/station.mjs", "lib/tools.mjs", "page/index.html", "page/app.js", "page/style.css", "page/icon.svg", "ui/workbench.html", "ui/workbench.js", "ui/report-view.js", "ui/workbench.css"]) {
   ok(existsSync(join(ROOT, file)), `missing runtime file ${file}`);
 }
 

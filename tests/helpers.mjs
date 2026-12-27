@@ -137,8 +137,8 @@ export function startFakeGateway() {
         return Response.json({
           object: "list",
           data: [
-            { id: "a6api/grok-4.6", display_name: "Grok 4.6", owned_by: "a6api", reasoning: true, context_length: 500000, magpie_label: "Grok 4.6 · A6API" },
-            { id: "auto/deepseek-v4.1-flash-1214", display_name: "DeepSeek V4.1 Flash 1214", owned_by: "a6api", reasoning: true, context_length: 1048576, magpie_label: "DeepSeek V4.1 Flash 1214 · routing group" },
+            { id: "acme/grok-4.6", display_name: "Grok 4.6", owned_by: "acme", reasoning: true, context_length: 500000, magpie_label: "Grok 4.6 · Acme" },
+            { id: "auto/deepseek-v4.1-flash-1214", display_name: "DeepSeek V4.1 Flash 1214", owned_by: "acme", reasoning: true, context_length: 1048576, magpie_label: "DeepSeek V4.1 Flash 1214 · routing group" },
             { id: "capy/claude-sonnet-4-5", display_name: "Claude Sonnet 4.5", owned_by: "capy", context_length: 200000 },
           ],
         });
@@ -148,15 +148,15 @@ export function startFakeGateway() {
           object: "list",
           data: [
             {
-              provider: "a6api",
-              providerName: "A6API",
-              id: "acct-a6",
-              pin: "a6api/acct-a6",
+              provider: "acme",
+              providerName: "Acme",
+              id: "acct-acme",
+              pin: "acme/acct-acme",
               kind: "key",
               label: "sk-u…zTi0",
               on: true,
               models: [
-                { id: "a6api/grok-4.6", display_name: "Grok 4.6", magpie_label: "Grok 4.6 · A6API", reasoning: true, context_length: 500000 },
+                { id: "acme/grok-4.6", display_name: "Grok 4.6", magpie_label: "Grok 4.6 · Acme", reasoning: true, context_length: 500000 },
               ],
             },
             {

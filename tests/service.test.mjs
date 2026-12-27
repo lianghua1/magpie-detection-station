@@ -48,7 +48,7 @@ describe("loopback workbench service", () => {
       expect(html).toContain('name="ds-token" content="test-token"');
       expect(html).not.toContain("__DS_TOKEN__");
 
-      for (const [path, type] of [["/workbench.js", "javascript"], ["/workbench.css", "text/css"], ["/icon.svg", "image/svg+xml"]]) {
+      for (const [path, type] of [["/workbench.js", "javascript"], ["/report-view.js", "javascript"], ["/workbench.css", "text/css"], ["/icon.svg", "image/svg+xml"]]) {
         const res = await fetch(`${base}${path}`);
         expect(res.status).toBe(200);
         expect(res.headers.get("content-type")).toContain(type);
@@ -133,19 +133,19 @@ describe("loopback workbench service", () => {
 
       const catalog = await api("/api/catalog");
       expect(catalog.status).toBe(200);
-      expect(catalog.data.providers.map((p) => p.id)).toEqual(["a6api", "capy"]);
+      expect(catalog.data.providers.map((p) => p.id)).toEqual(["acme", "capy"]);
       expect(catalog.data.models.map((m) => m.id)).toEqual(
-        expect.arrayContaining(["a6api/grok-4.6", "auto/deepseek-v4.1-flash-1214", "capy/claude-sonnet-4-5"]),
+        expect.arrayContaining(["acme/grok-4.6", "auto/deepseek-v4.1-flash-1214", "capy/claude-sonnet-4-5"]),
       );
-      const a6 = catalog.data.providers.find((p) => p.id === "a6api");
+      const a6 = catalog.data.providers.find((p) => p.id === "acme");
       expect(a6.accounts[0].label).toBe("sk-u…zTi0");
       expect(a6.accounts[0].modelCount).toBe(1);
-      expect(a6.models.map((m) => m.id)).toEqual(expect.arrayContaining(["a6api/grok-4.6", "auto/deepseek-v4.1-flash-1214"]));
+      expect(a6.models.map((m) => m.id)).toEqual(expect.arrayContaining(["acme/grok-4.6", "auto/deepseek-v4.1-flash-1214"]));
 
       const projects = await api("/api/projects");
       expect(projects.data.projects.length).toBe(3);
 
-      const support = await api("/api/support?model=a6api%2Fgrok-4.6");
+      const support = await api("/api/support?model=acme%2Fgrok-4.6");
       expect(support.data.normalized).toBe("grok-4.6");
 
       const reports = await api("/api/reports");
@@ -177,7 +177,7 @@ describe("loopback workbench service", () => {
 
       const started = await api("/api/detect/start", {
         method: "POST",
-        body: JSON.stringify({ source: "magpie", model: "a6api/grok-4.6", projects: ["veridrop"] }),
+        body: JSON.stringify({ source: "magpie", model: "acme/grok-4.6", projects: ["veridrop"] }),
       });
       expect(started.status).toBe(200);
       expect(started.data.state.id).toBe("run-test-1");
@@ -185,7 +185,7 @@ describe("loopback workbench service", () => {
       expect(station.state.calls.start.at(-1)).toMatchObject({
         baseUrl: `${gateway.url}/v1`,
         apiKey: "magpie-local",
-        model: "a6api/grok-4.6",
+        model: "acme/grok-4.6",
         claimedModel: "grok-4.6",
         projects: ["veridrop"],
       });
@@ -265,7 +265,7 @@ describe("loopback workbench service", () => {
   });
 
   test("browser scripts parse as classic scripts", () => {
-    for (const file of ["ui/workbench.js", "page/app.js"]) {
+    for (const file of ["ui/workbench.js", "ui/report-view.js", "page/app.js"]) {
       const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
       expect(() => new Function(source)).not.toThrow();
     }

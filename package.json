@@ -1,6 +1,6 @@
 {
   "name": "magpie-detection-station",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Detection Station 检测站 — Magpie plugin: AI relay (中转站) & model-authenticity detection with 17 checks, a workbench page and 8 MCP tools.",
   "type": "module",
   "main": "./index.mjs",

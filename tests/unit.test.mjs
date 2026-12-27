@@ -107,7 +107,7 @@ describe("station pure helpers", () => {
     expect(normalizeProtocol("openai")).toBe("openai");
     expect(normalizeProtocol("anthropic")).toBe("anthropic");
     expect(normalizeProtocol("x")).toBe("auto");
-    expect(bareModel("a6api/grok-4.6")).toBe("grok-4.6");
+    expect(bareModel("acme/grok-4.6")).toBe("grok-4.6");
     expect(bareModel("grok-4.6")).toBe("grok-4.6");
     expect(bareModel("")).toBe("");
   });
@@ -144,12 +144,12 @@ describe("with fake station + gateway", () => {
 
   test("buildDetectPayload builds Magpie and external requests", async () => {
     await withFakes(async ({ station, gateway, cfg }) => {
-      const magpie = await buildDetectPayload(cfg, { model: "a6api/grok-4.6" });
+      const magpie = await buildDetectPayload(cfg, { model: "acme/grok-4.6" });
       expect(magpie).toEqual({
         source: "magpie",
         baseUrl: `${gateway.url}/v1`,
         apiKey: "magpie-local",
-        model: "a6api/grok-4.6",
+        model: "acme/grok-4.6",
         claimedModel: "grok-4.6",
         protocol: "auto",
         mode: "quick",
@@ -185,7 +185,7 @@ describe("with fake station + gateway", () => {
   });
 
   test("stationReportsSummary filters flags and computes counts", async () => {
-    await withFakes(async ({ cfg }) => {
+    await withFakes(async ({ station, cfg }) => {
       const active = await stationReportsSummary(cfg, {});
       expect(active.counts).toEqual({ total: 4, active: 3, reviewed: 1, ignore: 1, real: 3, sample: 1, scored: 2 });
       expect(active.reports.map((r) => r.id)).toEqual(["r1", "r3", "r4"]);
@@ -208,6 +208,26 @@ describe("with fake station + gateway", () => {
       const limited = await stationReportsSummary(cfg, { flag: "all", limit: 2 });
       expect(limited.reports.length).toBe(2);
       expect(limited.total).toBe(4);
+      // The assessment level wins over the raw verdict, matching the report center.
+      station.state.reports.push({
+        id: "r5", file: "x.json", filename: "x.json", project: "model-fp", format: "json",
+        title: "指纹报告", model: "grok-4.6", verdict: "unknown", summary: "2 项可疑", sample: false,
+        mtime: "2026-12-23T12:00:00", note: "", flag: "",
+        assessment: { level: "warn", label: "存疑", headline: "2 项可疑", findings: [{ severity: "warn", title: "A" }, { severity: "warn", title: "B" }] },
+      });
+      try {
+        const withAssess = await stationReportsSummary(cfg, { verdict: "warn" });
+        expect(withAssess.reports.map((r) => r.id)).toEqual(["r3", "r5"]);
+        expect(withAssess.verdicts).toMatchObject({ warn: 2 });
+        const r5 = withAssess.reports.find((r) => r.id === "r5");
+        expect(r5.assessment).toMatchObject({ level: "warn", label: "存疑", findings: 2 });
+        const unknown = await stationReportsSummary(cfg, { verdict: "unknown" });
+        expect(unknown.reports.map((r) => r.id)).toEqual(["r4"]);
+        const byLabel = await stationReportsSummary(cfg, { query: "2 项可疑" });
+        expect(byLabel.reports.map((r) => r.id)).toEqual(["r5"]);
+      } finally {
+        station.state.reports.pop();
+      }
       // The workbench pages through big libraries, so the summary accepts up to 300.
       const paged = await stationReportsSummary(cfg, { flag: "all", limit: 250 });
       expect(paged.limit).toBe(250);
@@ -253,13 +273,13 @@ describe("with fake station + gateway", () => {
       expect(status.stationUrl).toBe(cfg.stationUrl);
       expect(status.latestDetect?.id).toBeNull();
 
-      const projects = await tools.projects.execute({ model: "a6api/grok-4.6" });
+      const projects = await tools.projects.execute({ model: "acme/grok-4.6" });
       expect(projects.ok).toBe(true);
       expect(projects.projects.length).toBe(3);
       expect(projects.recommended).toEqual(["dubias", "veridrop"]);
       expect(projects.normalizedModel).toBe("grok-4.6");
 
-      const started = await tools.detect_start.execute({ model: "a6api/grok-4.6", mode: "quick" });
+      const started = await tools.detect_start.execute({ model: "acme/grok-4.6", mode: "quick" });
       expect(started.ok).toBe(true);
       expect(started.runId).toBe("run-test-1");
       expect(started.state.status).toBe("running");
@@ -268,7 +288,7 @@ describe("with fake station + gateway", () => {
       expect(sent).toMatchObject({
         baseUrl: `${gateway.url}/v1`,
         apiKey: "magpie-local",
-        model: "a6api/grok-4.6",
+        model: "acme/grok-4.6",
         claimedModel: "grok-4.6",
         protocol: "auto",
         mode: "quick",
@@ -339,11 +359,11 @@ describe("with fake station + gateway", () => {
       const tools = buildTools({});
       const startedBefore = station.state.calls.start.length;
       await expect(
-        tools.detect_start.execute({ model: "a6api/grok-4.6", projects: ["veridrop", "not-a-project"] }),
+        tools.detect_start.execute({ model: "acme/grok-4.6", projects: ["veridrop", "not-a-project"] }),
       ).rejects.toThrow("未知的检测项目：not-a-project");
       expect(station.state.calls.start.length).toBe(startedBefore);
       // Same guard applies when the workbench HTTP API calls startDetect directly.
-      await expect(startDetect(cfg, { model: "a6api/grok-4.6", projects: ["veridrop", "not-a-project"] })).rejects.toThrow("未知的检测项目");
+      await expect(startDetect(cfg, { model: "acme/grok-4.6", projects: ["veridrop", "not-a-project"] })).rejects.toThrow("未知的检测项目");
       expect(station.state.calls.start.length).toBe(startedBefore);
     });
   });
