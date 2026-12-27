@@ -25,6 +25,13 @@ ok(pkg.license === "MIT" && existsSync(join(ROOT, "LICENSE")), "LICENSE missing"
 ok(existsSync(join(ROOT, "README.md")), "README.md missing");
 ok(pkg.repository?.url?.includes("github.com/lianghua1/magpie-detection-station"), "repository.url must point at the GitHub repo");
 
+// Every user-visible version marker must move together with package.json.
+const { PLUGIN_VERSION } = await import("../lib/config.mjs");
+ok(PLUGIN_VERSION === pkg.version, `lib/config.mjs PLUGIN_VERSION (${PLUGIN_VERSION}) must match package.json (${pkg.version})`);
+ok(readFileSync(join(ROOT, "page/index.html"), "utf8").includes(`v${pkg.version} · MIT`), `page/index.html version chip must read v${pkg.version}`);
+ok(readFileSync(join(ROOT, "ui/workbench.html"), "utf8").includes(`id="versionBadge">v${pkg.version}<`), `ui/workbench.html version badge must read v${pkg.version}`);
+ok(readFileSync(join(ROOT, "ui/workbench.js"), "utf8").includes(`h.version || "${pkg.version}"`), `ui/workbench.js version fallback must be ${pkg.version}`);
+
 const meta = pkg.magpie || {};
 ok(typeof meta.name === "string" && meta.name.length > 0, "magpie.name missing");
 ok(Boolean(meta.summary?.zh && meta.summary?.en), "magpie.summary.zh/en missing");

@@ -31,6 +31,7 @@
       invalidUrl: "地址必须是合法的 http/https URL。",
       saving: "正在保存…",
       saved: "已保存设置。",
+      savedReload: "已保存。修改工作台端口后需要重载插件才生效：在 Magpie 插件里关闭再开启本插件，或重启 Magpie。",
       saveFailed: "保存失败（选项每秒最多保存一次），请稍后重试。",
       checkingService: "正在检查本地工作台…",
       waitingService: "正在等待本地工作台启动…",
@@ -61,6 +62,7 @@
       invalidUrl: "Address must be a valid http/https URL.",
       saving: "Saving…",
       saved: "Settings saved.",
+      savedReload: "Saved. A new workbench port takes effect after the plugin is reloaded: toggle it off and on in Magpie, or restart Magpie.",
       saveFailed: "Save failed (options are throttled to once per second).",
       checkingService: "Checking local workbench…",
       waitingService: "Waiting for the local workbench…",
@@ -254,9 +256,15 @@
     const gateway = savedOptions.gatewayUrl || DEFAULT_GATEWAY;
     $("station-url").textContent = station;
     $("gateway-url").textContent = gateway;
-    $("station-input").value = station;
-    $("gateway-input").value = gateway;
-    if (!($("port-input") === document.activeElement)) $("port-input").value = String(savedOptions.port ?? DEFAULT_PORT);
+    // Do not clobber what the user is currently typing when a theme change or
+    // a background refresh re-applies labels.
+    const setField = (id, value) => {
+      const el = $(id);
+      if (el && el !== document.activeElement) el.value = value;
+    };
+    setField("station-input", station);
+    setField("gateway-input", gateway);
+    setField("port-input", String(savedOptions.port ?? DEFAULT_PORT));
   }
 
   function setStatus(key, isError = false) {
@@ -292,11 +300,13 @@
     $("save-options").disabled = true;
     setStatus("saving", false);
     try {
+      const previousPort = Number(savedOptions?.port);
+      const previous = Number.isInteger(previousPort) && previousPort >= 1024 && previousPort <= 65535 ? previousPort : DEFAULT_PORT;
       const current = (await magpie.options.get()) || {};
       const updated = await magpie.options.set({ ...current, port, stationUrl, gatewayUrl });
       savedOptions = { ...current, ...(updated && typeof updated === "object" ? updated : {}), port, stationUrl, gatewayUrl };
       applyTexts();
-      setStatus("saved", false);
+      setStatus(port !== previous ? "savedReload" : "saved", false);
     } catch {
       setStatus("saveFailed", true);
     } finally {

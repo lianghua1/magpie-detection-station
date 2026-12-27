@@ -5,6 +5,9 @@ const params = new URLSearchParams(location.search);
 const SUP_TEXT = { exact: "有样本", generic: "通用", family: "仅同族", none: "无样本" };
 const JOB_TEXT = { pending: "等待", running: "运行中", ok: "完成", failed: "失败", cancelled: "已取消" };
 const VERDICT_TEXT = { pass: "通过", warn: "注意", bad: "风险", unknown: "未判定" };
+const REPORT_PAGE_SIZE = 30;
+const REPORT_PAGE_STEP = 50;
+const REPORT_MAX = 300;
 
 const state = {
   theme: params.get("theme") || (window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light"),
@@ -16,6 +19,7 @@ const state = {
   supportMap: {},
   recommended: new Set(),
   supportSeq: 0,
+  supportLoading: false,
   selectedProjects: new Set(),
   projectTouched: false,
   claimedAuto: "",
@@ -23,13 +27,17 @@ const state = {
   activeRunId: "",
   running: false,
   pollTimer: null,
+  pollSeq: 0,
   polling: false,
   pollFailures: 0,
   reports: null,
   reportFlag: "active",
   reportProject: "",
+  reportVerdict: "",
   reportQuery: "",
+  reportLimit: REPORT_PAGE_SIZE,
   reportSeq: 0,
+  reportOpenSeq: 0,
   currentReport: null,
   modelDebounce: null,
   searchDebounce: null,
@@ -116,7 +124,7 @@ function setPill(el, text, kind) {
 function renderHealth() {
   const h = state.health;
   if (!h) return;
-  $("versionBadge").textContent = `v${h.version || "0.1.2"}`;
+  $("versionBadge").textContent = `v${h.version || "0.1.3"}`;
   const station = h.station || {};
   const gateway = h.gateway || {};
   setPill($("pillStation"), station.online ? "检测站在线" : "检测站离线", station.online ? "ok" : "bad");
@@ -238,7 +246,9 @@ function renderProjects() {
     const support = state.supportMap[project.id];
     const badge = support
       ? `<span class="tag sup-${esc(support.level || "none")}" title="${esc(support.reason || "")}">${esc(SUP_TEXT[support.level] || support.level || "?")}</span>`
-      : `<span class="tag" title="填写模型后读取参考库支持情况">…</span>`;
+      : state.supportLoading
+        ? '<span class="tag" title="正在读取参考库支持情况">读取中…</span>'
+        : '<span class="tag" title="填写模型后读取参考库支持情况">…</span>';
     const costClass = project.cost === "高" ? "cost-high" : project.cost === "中" ? "cost-mid" : "";
     return (
       `<label class="proj ${checked ? "on" : ""}" data-id="${esc(project.id)}">` +
@@ -270,7 +280,8 @@ function updateProjectSummary() {
   } else if (state.projects.length) {
     bits.push("至少选择一个检测项目");
   }
-  if (state.projects.length && !Object.keys(state.supportMap).length) bits.push("填写模型后自动读取参考库支持情况并推荐项目");
+  if (state.projects.length && state.supportLoading) bits.push("正在读取参考库支持情况…");
+  else if (state.projects.length && !Object.keys(state.supportMap).length) bits.push("填写模型后自动读取参考库支持情况并推荐项目");
   $("costHint").textContent = bits.join(" · ");
 }
 
@@ -293,15 +304,23 @@ async function loadSupportForCurrentModel() {
   const query = claimed || bareModel(model);
   const seq = ++state.supportSeq;
   if (!query) {
+    state.supportLoading = false;
     state.supportMap = {};
     state.recommended = new Set();
     if (!state.projectTouched) state.selectedProjects = new Set();
     renderProjects();
     return;
   }
+  state.supportLoading = true;
+  // Drop badges from the previous model right away so they are never read as
+  // the current model's reference-library support while the lookup is in flight.
+  state.supportMap = {};
+  state.recommended = new Set();
+  renderProjects();
   try {
     const res = await api(`/api/support?model=${encodeURIComponent(query)}`);
     if (seq !== state.supportSeq) return;
+    state.supportLoading = false;
     const list = Array.isArray(res.projects) ? res.projects : [];
     state.supportMap = Object.fromEntries(list.map((item) => [item.id, item]));
     state.recommended = new Set(list.filter((item) => item.default).map((item) => item.id).filter((id) => state.projects.some((p) => p.id === id)));
@@ -310,6 +329,7 @@ async function loadSupportForCurrentModel() {
     }
   } catch (err) {
     if (seq !== state.supportSeq) return;
+    state.supportLoading = false;
     state.supportMap = {};
     state.recommended = new Set();
     console.warn("support failed", err);
@@ -318,6 +338,10 @@ async function loadSupportForCurrentModel() {
 }
 
 function applyRecommendedProjects() {
+  if (state.supportLoading) {
+    toast("正在读取该型号的推荐项目，请稍候…");
+    return;
+  }
   if (!state.recommended.size) {
     toast("该型号暂无推荐项目，请手动勾选检测项目");
     return;
@@ -376,8 +400,9 @@ function setSource(source) {
   $("modelInput").placeholder = state.source === "magpie"
     ? "例如 a6api/grok-4.6 或 auto/deepseek-v4.1-flash-1214"
     : "例如 gpt-4o-mini 或 claude-sonnet-4-5";
-  updateClaimedAuto();
-  syncModelSelect();
+  // The same model string means different claimed models per source (bare name
+  // for Magpie, the whole id for an external endpoint), so refresh support.
+  onModelChanged({ immediate: true });
 }
 
 // ---------------------------------------------------------------- run / progress
@@ -424,11 +449,13 @@ function renderRun(run) {
     );
   }).join("");
 
+  const errorHtml = run.error ? `<div class="run-error">${esc(run.error)}</div>` : "";
   body.innerHTML =
     `<div class="run-head"><div>` +
       `<div class="run-title">${esc(target.model || "未知模型")} <span class="tag ${run.status === "running" ? "sup-generic" : run.status === "done" ? "v-pass" : "v-warn"}">${esc(statusKind)}</span></div>` +
       `<div class="run-meta">${esc(target.baseUrl || "")} · 协议 ${esc(target.protocol || "auto")} · 强度 ${esc(target.mode || "standard")}${target.claimedModel && target.claimedModel !== target.model ? ` · 声明 ${esc(target.claimedModel)}` : ""}${run.startedAt ? ` · 开始 ${esc(run.startedAt)}` : ""} · 会话 ${esc(run.id)}</div>` +
     `</div></div>` +
+    errorHtml +
     `<div class="progress"><div style="width:${percent}%"></div></div>` +
     `<div class="run-summary">${summaryBits.map((bit) => `<span>${esc(bit)}</span>`).join("")}<span>共 ${jobs.length} 项</span></div>` +
     `<div class="job-list">${jobHtml || '<div class="empty">正在创建检测任务…</div>'}</div>`;
@@ -437,6 +464,9 @@ function renderRun(run) {
 }
 
 function stopPolling() {
+  // Bump the sequence so an in-flight tick from an older loop cannot schedule
+  // another timer after a refresh or a restarted poll.
+  state.pollSeq += 1;
   if (state.pollTimer) {
     clearTimeout(state.pollTimer);
     state.pollTimer = null;
@@ -445,11 +475,14 @@ function stopPolling() {
 
 function startPolling() {
   stopPolling();
+  const seq = state.pollSeq;
   state.pollFailures = 0;
   const tick = async () => {
+    if (seq !== state.pollSeq) return;
     if (!state.activeRunId) return;
     try {
       const res = await api(`/api/detect/status?id=${encodeURIComponent(state.activeRunId)}`);
+      if (seq !== state.pollSeq) return;
       state.pollFailures = 0;
       const run = res.state;
       if (run?.id) renderRun(run);
@@ -466,6 +499,7 @@ function startPolling() {
       state.polling = true;
       state.pollTimer = setTimeout(tick, 1500);
     } catch (err) {
+      if (seq !== state.pollSeq) return;
       state.pollFailures += 1;
       if (state.pollFailures >= 5) {
         state.polling = false;
@@ -544,12 +578,20 @@ async function startDetect() {
   $("btnStart").disabled = true;
   try {
     const res = await api("/api/detect/start", { method: "POST", body });
-    state.activeRunId = res.state?.id || "";
+    const runId = res.state?.id || "";
+    if (!runId) {
+      state.running = false;
+      updateStartEnabled();
+      toast("已发起检测，但没有返回会话 ID，请点“刷新”查看进度");
+      await refreshAll();
+      return;
+    }
+    state.activeRunId = runId;
     state.running = true;
     renderRun(res.state);
     updateStartEnabled();
     startPolling();
-    toast(`已发起检测：${state.activeRunId}`);
+    toast(`已发起检测：${runId}`);
   } catch (err) {
     toast(`发起检测失败：${err.message}`);
     updateStartEnabled();
@@ -576,6 +618,24 @@ function verdictTag(verdict) {
   return `<span class="tag v-${esc(key)}">${esc(VERDICT_TEXT[key] || key)}</span>`;
 }
 
+function renderReportMore(data) {
+  const box = $("reportMore");
+  const total = Number(data?.total ?? 0);
+  const shown = Array.isArray(data?.reports) ? data.reports.length : 0;
+  if (total > shown) {
+    $("btnMoreReports").hidden = false;
+    $("btnMoreReports").disabled = false;
+    $("reportMoreInfo").textContent = `已显示 ${shown} / ${total} 份`;
+    box.hidden = false;
+  } else if (shown > REPORT_PAGE_SIZE) {
+    $("btnMoreReports").hidden = true;
+    $("reportMoreInfo").textContent = `已显示全部 ${shown} 份`;
+    box.hidden = false;
+  } else {
+    box.hidden = true;
+  }
+}
+
 function renderReports() {
   const data = state.reports;
   if (!data) return;
@@ -599,6 +659,7 @@ function renderReports() {
     projectSelect.insertAdjacentHTML("beforeend", `<option value="${esc(currentProject)}">${esc(currentProject)}</option>`);
   }
   projectSelect.value = currentProject;
+  renderReportMore(data);
 
   const list = Array.isArray(data.reports) ? data.reports : [];
   if (!list.length) {
@@ -627,11 +688,13 @@ function renderReports() {
 async function loadReports() {
   if (!state.health?.station?.online) return;
   const seq = ++state.reportSeq;
-  const query = new URLSearchParams({ flag: state.reportFlag, limit: "30" });
+  const query = new URLSearchParams({ flag: state.reportFlag, limit: String(state.reportLimit) });
   if (state.reportProject) query.set("project", state.reportProject);
+  if (state.reportVerdict) query.set("verdict", state.reportVerdict);
   if (state.reportQuery) query.set("query", state.reportQuery);
   if (!state.reports) {
     $("reportList").innerHTML = '<div class="empty">正在读取报告库…（报告库较大时首次读取可能需要十几秒）</div>';
+    $("reportMore").hidden = true;
   }
   try {
     const data = await api(`/api/reports?${query.toString()}`);
@@ -641,6 +704,7 @@ async function loadReports() {
   } catch (err) {
     if (seq !== state.reportSeq) return;
     $("reportList").innerHTML = `<div class="empty">读取报告失败：${esc(err.message)}</div>`;
+    $("reportMore").hidden = true;
   }
 }
 
@@ -678,6 +742,7 @@ function renderReportModal(detail) {
 
 async function openReport(id) {
   if (!id) return;
+  const seq = ++state.reportOpenSeq;
   $("reportModal").hidden = false;
   $("rmTitle").textContent = "加载中…";
   $("rmMeta").innerHTML = "";
@@ -687,9 +752,11 @@ async function openReport(id) {
   state.currentReport = null;
   try {
     const detail = await api(`/api/report?id=${encodeURIComponent(id)}`);
+    if (seq !== state.reportOpenSeq || $("reportModal").hidden) return;
     state.currentReport = detail;
     renderReportModal(detail);
   } catch (err) {
+    if (seq !== state.reportOpenSeq || $("reportModal").hidden) return;
     $("rmTitle").textContent = "读取报告失败";
     $("rmRaw").textContent = err.message;
   }
@@ -762,6 +829,7 @@ async function refreshAll() {
       renderProjects();
       $("reportList").innerHTML = '<div class="empty">检测站离线，无法读取报告库。</div>';
       $("reportStats").textContent = "";
+      $("reportMore").hidden = true;
     }
     if (health.gateway?.online) {
       tasks.push(loadCatalog());
@@ -835,20 +903,40 @@ function bindEvents() {
     if (btn) openReport(btn.dataset.reportId);
   });
 
+  function resetReportFilter() {
+    state.reportLimit = REPORT_PAGE_SIZE;
+    loadReports();
+  }
   $("reportFlagFilter").addEventListener("change", () => {
     state.reportFlag = $("reportFlagFilter").value;
-    loadReports();
+    resetReportFilter();
   });
   $("reportProjectFilter").addEventListener("change", () => {
     state.reportProject = $("reportProjectFilter").value;
-    loadReports();
+    resetReportFilter();
+  });
+  $("reportVerdictFilter").addEventListener("change", () => {
+    state.reportVerdict = $("reportVerdictFilter").value;
+    resetReportFilter();
   });
   $("reportSearch").addEventListener("input", () => {
     clearTimeout(state.searchDebounce);
     state.searchDebounce = setTimeout(() => {
       state.reportQuery = $("reportSearch").value.trim();
-      loadReports();
+      resetReportFilter();
     }, 350);
+  });
+  $("btnMoreReports").addEventListener("click", async () => {
+    const btn = $("btnMoreReports");
+    btn.disabled = true;
+    btn.textContent = "加载中…";
+    state.reportLimit = Math.min(state.reportLimit + REPORT_PAGE_STEP, REPORT_MAX);
+    try {
+      await loadReports();
+    } finally {
+      btn.textContent = "显示更多";
+      btn.disabled = false;
+    }
   });
   $("reportList").addEventListener("click", (event) => {
     const item = event.target.closest(".report-item");

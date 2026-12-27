@@ -14,7 +14,7 @@
     <div class="brand">
       <img src="icon.svg" alt="" width="36" height="36">
       <div>
-        <h1>检测站 <span class="ver" id="versionBadge">v0.1.2</span></h1>
+        <h1>检测站 <span class="ver" id="versionBadge">v0.1.3</span></h1>
         <p>Magpie 插件 · 对接本地检测站报告中心</p>
       </div>
     </div>
@@ -131,11 +131,22 @@
               <option value="ignore">仅误报</option>
             </select>
             <select id="reportProjectFilter" aria-label="项目筛选"><option value="">全部项目</option></select>
+            <select id="reportVerdictFilter" aria-label="判定筛选">
+              <option value="">全部判定</option>
+              <option value="pass">通过</option>
+              <option value="warn">注意</option>
+              <option value="bad">风险</option>
+              <option value="unknown">未判定</option>
+            </select>
             <input id="reportSearch" type="search" placeholder="搜索标题 / 型号 / 目标…" aria-label="搜索报告">
           </div>
         </div>
         <div id="reportStats" class="stats-line"></div>
         <div id="reportList" class="report-list"><div class="empty">连接检测站后加载报告…</div></div>
+        <div id="reportMore" class="report-more" hidden>
+          <button id="btnMoreReports" class="btn small" type="button">显示更多</button>
+          <span id="reportMoreInfo" class="muted"></span>
+        </div>
       </section>
     </div>
   </main>

@@ -15,11 +15,13 @@ import {
   StationError,
   bareModel,
   buildDetectPayload,
+  compactState,
   describeDetectState,
   markReportMeta,
   normalizeFlag,
   normalizeMode,
   normalizeProtocol,
+  startDetect,
   stationHealth,
   stationReportsSummary,
 } from "../lib/station.mjs";
@@ -206,6 +208,11 @@ describe("with fake station + gateway", () => {
       const limited = await stationReportsSummary(cfg, { flag: "all", limit: 2 });
       expect(limited.reports.length).toBe(2);
       expect(limited.total).toBe(4);
+      // The workbench pages through big libraries, so the summary accepts up to 300.
+      const paged = await stationReportsSummary(cfg, { flag: "all", limit: 250 });
+      expect(paged.limit).toBe(250);
+      expect(paged.reports.length).toBe(4);
+      expect((await stationReportsSummary(cfg, { flag: "all", limit: 999 })).limit).toBe(300);
     });
   });
 
@@ -326,8 +333,27 @@ describe("with fake station + gateway", () => {
     });
   });
 
+  test("detect_start rejects unknown project ids before calling the station", async () => {
+    await withFakes(async ({ station, cfg }) => {
+      saveStoredSettings({ stationUrl: cfg.stationUrl, gatewayUrl: cfg.gatewayUrl });
+      const tools = buildTools({});
+      const startedBefore = station.state.calls.start.length;
+      await expect(
+        tools.detect_start.execute({ model: "a6api/grok-4.6", projects: ["veridrop", "not-a-project"] }),
+      ).rejects.toThrow("未知的检测项目：not-a-project");
+      expect(station.state.calls.start.length).toBe(startedBefore);
+      // Same guard applies when the workbench HTTP API calls startDetect directly.
+      await expect(startDetect(cfg, { model: "a6api/grok-4.6", projects: ["veridrop", "not-a-project"] })).rejects.toThrow("未知的检测项目");
+      expect(station.state.calls.start.length).toBe(startedBefore);
+    });
+  });
+
   test("describeDetectState handles idle and running states", () => {
     expect(describeDetectState(null)).toContain("没有检测会话");
     expect(describeDetectState({ id: "x", status: "done", target: { model: "m" }, jobs: [{ project: "p", status: "ok", summary: "ok", reportFile: "a.md" }] })).toContain("成功 1");
+    const failed = { id: "y", status: "done", target: { model: "m" }, error: "上游不可用", jobs: [] };
+    expect(describeDetectState(failed)).toContain("错误：上游不可用");
+    expect(compactState(failed).error).toBe("上游不可用");
+    expect(compactState({ id: "z", status: "running", target: {}, jobs: [] }).error).toBeNull();
   });
 });

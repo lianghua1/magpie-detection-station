@@ -152,6 +152,13 @@ describe("loopback workbench service", () => {
       expect(reports.data.reports.map((r) => r.id)).toEqual(["r1", "r3", "r4"]);
       expect(reports.data.counts).toMatchObject({ total: 4, active: 3, reviewed: 1, ignore: 1 });
 
+      const byVerdict = await api("/api/reports?flag=all&verdict=warn");
+      expect(byVerdict.data.reports.map((r) => r.id)).toEqual(["r3"]);
+      expect(byVerdict.data.total).toBe(1);
+      const paged = await api("/api/reports?flag=all&limit=250");
+      expect(paged.data.limit).toBe(250);
+      expect(paged.data.reports.length).toBe(4);
+
       const detail = await api("/api/report?id=r1");
       expect(detail.status).toBe(200);
       expect(detail.data.raw).toContain("Grok 真实指纹");
