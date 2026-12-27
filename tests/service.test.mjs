@@ -137,10 +137,10 @@ describe("loopback workbench service", () => {
       expect(catalog.data.models.map((m) => m.id)).toEqual(
         expect.arrayContaining(["acme/grok-4.6", "auto/deepseek-v4.1-flash-1214", "capy/claude-sonnet-4-5"]),
       );
-      const a6 = catalog.data.providers.find((p) => p.id === "acme");
-      expect(a6.accounts[0].label).toBe("sk-u…zTi0");
-      expect(a6.accounts[0].modelCount).toBe(1);
-      expect(a6.models.map((m) => m.id)).toEqual(expect.arrayContaining(["acme/grok-4.6", "auto/deepseek-v4.1-flash-1214"]));
+      const acme = catalog.data.providers.find((p) => p.id === "acme");
+      expect(acme.accounts[0].label).toBe("sk-u…zTi0");
+      expect(acme.accounts[0].modelCount).toBe(1);
+      expect(acme.models.map((m) => m.id)).toEqual(expect.arrayContaining(["acme/grok-4.6", "auto/deepseek-v4.1-flash-1214"]));
 
       const projects = await api("/api/projects");
       expect(projects.data.projects.length).toBe(3);

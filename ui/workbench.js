@@ -4,7 +4,7 @@ const params = new URLSearchParams(location.search);
 
 const SUP_TEXT = { exact: "有样本", generic: "通用", family: "仅同族", none: "无样本" };
 const JOB_TEXT = { pending: "等待", running: "运行中", ok: "完成", failed: "失败", cancelled: "已取消" };
-const VERDICT_TEXT = { pass: "通过", warn: "注意", bad: "风险", unknown: "未判定" };
+const VERDICT_TEXT = { pass: "未见异常", warn: "存疑", bad: "有问题", unknown: "未判定", ok: "未见异常", na: "不适用" };
 const REPORT_PAGE_SIZE = 30;
 const REPORT_PAGE_STEP = 50;
 const REPORT_MAX = 300;
@@ -612,11 +612,6 @@ async function cancelRun() {
 }
 
 // ---------------------------------------------------------------- reports
-
-function verdictTag(verdict) {
-  const key = String(verdict || "unknown");
-  return `<span class="tag v-${esc(key)}">${esc(VERDICT_TEXT[key] || key)}</span>`;
-}
 
 function renderReportMore(data) {
   const box = $("reportMore");
